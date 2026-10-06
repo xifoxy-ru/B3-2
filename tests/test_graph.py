@@ -127,7 +127,7 @@ class Graph(unittest.TestCase):
         with self.assertRaises(TypeError): g['x'] = g['root']
         with self.assertRaises(FrozenInstanceError): g['root'].author = 'other'
         self.assertEqual(format_result(result), 'commit root author="\\ud55c \\uae00" timestamp=' + T + ' message="msg root"\n')
-        for f in (lambda: GraphResult('SEARCH'), lambda: GraphResult('LOG', path=('x',)),
+        for f in (lambda: GraphResult('MERGE'), lambda: GraphResult('LOG', path=('x',)),
                   lambda: GraphResult('PATH', path=()), lambda: GraphResult('LOG', ('x',))):
             with self.assertRaises(ModelError): f()
 
@@ -139,10 +139,10 @@ class Graph(unittest.TestCase):
         code = run_repl(stdin=io.StringIO(source), stdout=out, stderr=err, repository=r)
         expected = (p*3 + 'Initialized repository.\nCurrent branch: "main"\nCurrent user: "A"\n' + p + 'No commits\n'
                     + p*2 + f'Committed {h} on "main": "seed"\n' + p + 'No ancestors\n' + p + f'Path: {h}\n'
-                    + p + f'commit {h} author="A" timestamp={T} message="seed"\n' + p*5)
+                    + p + f'commit {h} author="A" timestamp={T} message="seed"\n' + p*4 + f'commit {h} author="A" timestamp={T} message="seed"\n' + p)
         self.assertEqual((code, out.getvalue(), err.getvalue()), (0, expected,
                          'Invalid args\nRepository not initialized\nUnknown commit: "x"\nUnknown commit: "x"\n'
-                         'Unknown commit: "y"\nUnknown commit: "x"\nCommand not implemented: "LOG"\n'))
+                         'Unknown commit: "y"\nUnknown commit: "x"\n'))
         self.assertEqual(r.next_sequence, 2)
 
 if __name__ == '__main__': unittest.main()

@@ -151,8 +151,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(r.next_sequence, 3)
 
     def test_partial_deferred_guard_after_init_and_no_mutation(self):
-        lines = ('LOG --sort-by=date', 'LOG --sort-by=author',
-                 'SEARCH word', 'SEARCH --author=A', 'MERGE missing', 'DIFF a b')
+        lines = ('MERGE missing', 'DIFF a b')
         for initialized in (False, True):
             r = Repository(clock=lambda: T)
             if initialized:

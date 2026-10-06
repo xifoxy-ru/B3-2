@@ -1,4 +1,4 @@
-"""Mini Git P3: atomic metadata model, validated commands and isolated REPL I/O.
+"""Mini Git P4: atomic metadata model, validated commands and isolated REPL I/O.
 
 Later-phase queries/bonuses are explicitly capability-gated. Publication copies
 mappings, trading linear creation cost for a single, fault-atomic assignment.
@@ -283,6 +283,99 @@ def topological_order(commits: Mapping[str, Commit],
     return tuple(output)
 
 
+def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list:
+    """Return a stable ascending copy, comparing only keys via <.
+
+    Keys are evaluated once per input. Average/worst O(n log n) comparisons,
+    O(n) live temporary array storage and O(log n) recursion; input copying
+    and key evaluation cost O(n) plus callable costs. String comparisons add
+    their own length costs. The caller's sequence is never modified.
+    """
+    decorated = [(key(value), value) for value in values]
+
+    def merge_range(items: list) -> list:
+        if len(items) < 2:
+            return items
+        middle = len(items) // 2
+        left = merge_range(items[:middle])
+        right = merge_range(items[middle:])
+        merged = []
+        i = j = 0
+        while i < len(left) and j < len(right):
+            # Prefer the left input on equal keys without comparing values.
+            if right[j][0] < left[i][0]:
+                merged.append(right[j])
+                j += 1
+            else:
+                merged.append(left[i])
+                i += 1
+        merged.extend(left[i:])
+        merged.extend(right[j:])
+        return merged
+
+    return [value for _, value in merge_range(decorated)]
+
+
+def insertion_sort(values: Sequence, *, key: Callable = lambda value: value) -> list:
+    """Stable ascending copy with O(1) state beyond the O(n) returned copy.
+
+    Best O(n), average/worst O(n**2) comparisons/moves. A held key is evaluated
+    once per insertion; predecessor keys are reevaluated per comparison, so
+    callable/string cost must be included. No caller input mutation occurs.
+    """
+    output = list(values)
+    for i in range(1, len(output)):
+        value = output[i]
+        value_key = key(value)
+        j = i - 1
+        while j >= 0 and value_key < key(output[j]):
+            output[j + 1] = output[j]
+            j -= 1
+        output[j + 1] = value
+    return output
+
+
+def search_keywords(commits: Mapping[str, Commit],
+                    keyword_index: Mapping[str, frozenset[str]],
+                    query: str) -> tuple[Commit, ...]:
+    """AND whole split/lower/dedup tokens and order their induced DAG.
+
+    Missing postings return immediately. Intersect smallest posting first,
+    then only candidate lookups/parents are visited; never scan commits.
+    Cost includes query text/hash work, posting intersection and candidate
+    graph O(C + parent references + C log C), not constant-time search.
+    """
+    validate_text(query)
+    postings = []
+    for token in message_tokens(query):
+        posting = keyword_index.get(token, frozenset())
+        if not posting:
+            return ()
+        postings.append(posting)
+    smallest = min(postings, key=len)
+    candidates = set(smallest)
+    for posting in postings:
+        candidates.intersection_update(posting)
+        if not candidates:
+            return ()
+    return topological_order(commits, frozenset(candidates))
+
+
+def search_author(commits: Mapping[str, Commit],
+                  author_index: Mapping[str, frozenset[str]],
+                  author: str) -> tuple[Commit, ...]:
+    """Exact original author posting lookup plus candidate induced-DAG order.
+
+    No lower/casefold/normalization or whole-store scan. O(author hash cost
+    + C + candidate parent references + C log C) time, candidate graph space.
+    """
+    validate_text(author)
+    candidates = author_index.get(author, frozenset())
+    if not candidates:
+        return ()
+    return topological_order(commits, candidates)
+
+
 def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
     validate_text(node)
     if node not in commits:
@@ -359,7 +452,7 @@ def shortest_path(commits: Mapping[str, Commit], first: str,
 _VERBS = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'LOG', 'PATH',
                     'ANCESTORS', 'SEARCH', 'MERGE', 'DIFF', 'EXIT', 'QUIT'))
 _ONE_ARG = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'ANCESTORS', 'MERGE'))
-_DEFERRED = frozenset(('SEARCH', 'MERGE', 'DIFF'))
+_DEFERRED = frozenset(('MERGE', 'DIFF'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -438,7 +531,7 @@ class GraphResult:
     path: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        if self.verb not in ('LOG', 'ANCESTORS', 'PATH'):
+        if self.verb not in ('LOG', 'ANCESTORS', 'PATH', 'SEARCH'):
             raise ModelError('Invalid args')
         if not isinstance(self.commits, (tuple, list)) or (self.path is not None
                 and not isinstance(self.path, (tuple, list))):
@@ -483,19 +576,28 @@ def parse_command(line: str) -> Command | None:
 def execute_command(repo: Repository, command: Command) -> CommandResult | GraphResult:
     """Connect a validated command to state APIs and immutable graph queries, returning only success data.
 
-    P3 capability guard: sorted LOG and later-phase commands reject after the init
-    gate (DIFF is exempt). This temporary guard performs no lookup/file I/O and
-    is replaced in P4/P5; it is not final-contract feature acceptance.
+    P5 capability guard: MERGE/DIFF reject after the init gate (DIFF exempt).
+    SEARCH visits only index candidates. Sorted LOG uses pure ascending keys
+    across the whole store, independently of basic LOG parent precedence.
     """
     if not isinstance(command, Command):
         raise ModelError('Invalid args')
     verb, args = command.verb, command.arguments
     if verb not in ('INIT', 'DIFF', 'EXIT', 'QUIT'):
         repo._require_init()
-    if verb in _DEFERRED or (verb == 'LOG' and args):
+    if verb in _DEFERRED:
         raise ModelError('Command not implemented: ' + quote(verb))
     if verb == 'LOG':
+        if args:
+            sort_key = (lambda node: (node.timestamp, node.sequence)) if args[0] == '--sort-by=date' else (lambda node: (node.author, node.sequence))
+            return GraphResult(verb, merge_sort(tuple(repo.commits.values()), key=sort_key))
         return GraphResult(verb, topological_order(repo.commits))
+    if verb == 'SEARCH':
+        if args[0].startswith('--author='):
+            rows = search_author(repo.commits, repo.author_index, args[0][len('--author='):])
+        else:
+            rows = search_keywords(repo.commits, repo.keyword_index, args[0])
+        return GraphResult(verb, rows)
     if verb == 'ANCESTORS':
         return GraphResult(verb, ancestors(repo.commits, args[0]))
     if verb == 'PATH':
@@ -522,7 +624,7 @@ def format_result(result: CommandResult | GraphResult) -> str:
         if result.verb == 'PATH':
             return ('No path' if result.path is None else 'Path: ' + '->'.join(result.path)) + '\n'
         if not result.commits:
-            return ('No commits' if result.verb == 'LOG' else 'No ancestors') + '\n'
+            return {'LOG': 'No commits', 'ANCESTORS': 'No ancestors', 'SEARCH': 'No matches'}[result.verb] + '\n'
         return ''.join(f'commit {node.hash} author={quote(node.author)} '
                        f'timestamp={node.timestamp} message={quote(node.message)}\n'
                        for node in result.commits)
