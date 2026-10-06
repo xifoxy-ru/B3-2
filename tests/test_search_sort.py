@@ -219,7 +219,7 @@ class IntegratedP4(unittest.TestCase):
         self.assertEqual(r.commit('after').sequence,2)
 
     def test_actual_process_ascii_rows_and_quiet_import(self):
-        path=Path(__file__).resolve().parents[1]/'product/main.py'
+        path=Path(__file__).resolve().parents[1]/'main.py'
         result=subprocess.run([sys.executable,str(path)],input='INIT A\nSEARCH x\nLOG --sort-by=author\nCOMMIT x\nSEARCH X\nQUIT\n',text=True,capture_output=True)
         self.assertEqual(result.returncode,0);self.assertEqual(result.stderr,'')
         self.assertIn('No matches\nmini-git> No commits\n',result.stdout)

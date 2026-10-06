@@ -93,7 +93,7 @@ class Merge(unittest.TestCase):
         r=self.repo();r.init('한');r.commit('a');r.branch(' spaced "한" ');r.commit('b')
         node=r.merge(' spaced "한" ')
         self.assertEqual(node.message,'Merge branch '+json.dumps(' spaced "한" ',ensure_ascii=True)+' into "main"')
-        path=Path(__file__).resolve().parents[1]/'product/main.py'
+        path=Path(__file__).resolve().parents[1]/'main.py'
         proc=subprocess.run([sys.executable,str(path)],input='INIT A\nCOMMIT root\nBRANCH f\nCOMMIT main\nMERGE f\nMERGE main\nQUIT\n',text=True,capture_output=True)
         self.assertEqual((proc.returncode,proc.stderr),(0,''))
         self.assertIn('Committed c0000000000000003 on "main": "Merge branch \\"f\\" into \\"main\\""\n',proc.stdout)
@@ -165,7 +165,7 @@ class Diff(unittest.TestCase):
     def test_relative_cwd_diff_without_init_and_detached_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             a=Path(tmp)/'old file';b=Path(tmp)/'new';a.write_text('a\nb\nc\n');b.write_text('a\nx\nb\nc\n')
-            path=Path(__file__).resolve().parents[1]/'product/main.py'
+            path=Path(__file__).resolve().parents[1]/'main.py'
             proc=subprocess.run([sys.executable,str(path)],input='DIFF "old file" new\nQUIT\n',cwd=tmp,text=True,capture_output=True)
             self.assertEqual((proc.returncode,proc.stderr,proc.stdout),(0,'','mini-git>   "a"\n+ "x"\n  "b"\n  "c"\nmini-git> '))
         rows=[['+ ','\n\u2028\ufeff']];result=DiffResult(rows);rows[0][1]='bad';rows.clear()

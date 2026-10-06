@@ -285,7 +285,7 @@ class CLI(unittest.TestCase):
 
     def test_actual_entrypoint_exit_codes_and_quiet_import(self):
         from pathlib import Path
-        path = Path(__file__).resolve().parents[1] / 'product' / 'main.py'
+        path = Path(__file__).resolve().parents[1] / 'main.py'
         for source, output, error in [('EXIT\n', P, ''), ('', P, ''),
                                      ('QUIT extra\nQUIT\n', P * 2, 'Invalid args\n'),
                                      ('missing\n', P * 2, 'Unknown command: "missing"\n')]:
