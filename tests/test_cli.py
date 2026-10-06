@@ -151,7 +151,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(r.next_sequence, 3)
 
     def test_partial_deferred_guard_after_init_and_no_mutation(self):
-        lines = ('LOG', 'LOG --sort-by=author', 'PATH a b', 'ANCESTORS a',
+        lines = ('LOG --sort-by=date', 'LOG --sort-by=author',
                  'SEARCH word', 'SEARCH --author=A', 'MERGE missing', 'DIFF a b')
         for initialized in (False, True):
             r = Repository(clock=lambda: T)
@@ -168,6 +168,21 @@ class CLI(unittest.TestCase):
                         execute_command(r, command)
                     self.assertEqual(str(caught.exception), expected)
                     self.assertIs(r.snapshot(), before)
+
+    def test_p3_basic_queries_and_failed_lookup_keep_state(self):
+        r = Repository(clock=lambda: T)
+        r.init('A')
+        r.commit('root')
+        before = r.snapshot()
+        for line, output in [('PATH ' + H1 + ' ' + H1, 'Path: ' + H1 + '\n'),
+                              ('ANCESTORS ' + H1, 'No ancestors\n'),
+                              ('LOG', 'commit ' + H1 + ' author="A" timestamp=2026-10-06T00:00:00.000000Z message="root"\n')]:
+            self.assertEqual(format_result(execute_command(r, parse_command(line))), output)
+            self.assertIs(r.snapshot(), before)
+        with self.assertRaisesRegex(ModelError, 'Unknown commit: "c000"'):
+            execute_command(r, parse_command('PATH c000 ' + H1))
+        self.assertIs(r.snapshot(), before)
+        self.assertEqual(r.commit('next').hash, H2)
 
     def test_case_sensitive_and_option_shaped_branch_names(self):
         r = Repository(clock=lambda: T)

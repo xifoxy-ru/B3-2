@@ -1,10 +1,12 @@
-"""Mini Git P2: atomic metadata model, validated commands and isolated REPL I/O.
+"""Mini Git P3: atomic metadata model, validated commands and isolated REPL I/O.
 
 Later-phase queries/bonuses are explicitly capability-gated. Publication copies
 mappings, trading linear creation cost for a single, fault-atomic assignment.
 """
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from collections import deque
+import heapq
 import json
 import shlex
 import sys
@@ -246,11 +248,118 @@ class Repository:
         return node
 
 
-# P2 validates the final grammar; later-phase execution remains explicitly gated.
+def topological_order(commits: Mapping[str, Commit],
+                      candidates: Sequence[str] | frozenset[str] | None = None) -> tuple[Commit, ...]:
+    """Kahn order on the induced view, selecting the lowest available sequence.
+
+    Heap entries use hash only as a deterministic tie for synthetic equal
+    sequences. Candidate mode accesses only candidate nodes and their parents.
+    Cost O(V + E + V log V), with additional hash comparison costs on ties;
+    O(V + E) temporary space. Inputs are consistent immutable DAG views.
+    """
+    included = set(commits) if candidates is None else set(candidates)
+    indegree = {}
+    children = {node: [] for node in included}
+    available = []
+    for node in included:
+        count = 0
+        for parent in commits[node].parents:
+            if parent in included:
+                count += 1
+                children[parent].append(node)
+        indegree[node] = count
+        if count == 0:
+            heapq.heappush(available, (commits[node].sequence, node))
+    output = []
+    while available:
+        _, node = heapq.heappop(available)
+        output.append(commits[node])
+        for child in children[node]:
+            indegree[child] -= 1
+            if indegree[child] == 0:
+                heapq.heappush(available, (commits[child].sequence, child))
+    if len(output) != len(included):
+        raise ValueError('Graph must be acyclic')
+    return tuple(output)
+
+
+def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
+    validate_text(node)
+    if node not in commits:
+        raise ModelError('Unknown commit: ' + quote(node))
+
+
+def ancestors(commits: Mapping[str, Commit], node: str) -> tuple[Commit, ...]:
+    """Collect parent reachability, excluding self; order its induced graph.
+
+    Traversal O(A + E_A), plus topological ordering; no repository mutation.
+    """
+    _known_commit(commits, node)
+    reached = set()
+    pending = list(commits[node].parents)
+    while pending:
+        parent = pending.pop()
+        if parent not in reached:
+            reached.add(parent)
+            pending.extend(commits[parent].parents)
+    reached.discard(node)
+    return topological_order(commits, reached)
+
+
+def shortest_path(commits: Mapping[str, Commit], first: str,
+                  second: str) -> tuple[str, ...] | None:
+    """Undirected BFS, then minimum full suffix on decreasing-distance edges.
+
+    Each node keeps one optimal suffix, not every path. A fixed prefix preserves
+    suffix comparison, even when hash lengths/prefixes differ. O(V+E) graph/BFS
+    work; suffix construction/comparison O(E*L) worst case and O(V*L) space,
+    where L bounds a complete joined path's characters. No all-path enumeration.
+    """
+    validate_text(first)
+    validate_text(second)
+    _known_commit(commits, first)
+    _known_commit(commits, second)
+    if first == second:
+        return (first,)
+    adjacency = {node: set() for node in commits}
+    for node in commits:
+        for parent in commits[node].parents:
+            adjacency[node].add(parent)
+            adjacency[parent].add(node)
+    distances = {second: 0}
+    pending = deque((second,))
+    levels = []
+    while pending:
+        node = pending.popleft()
+        levels.append(node)
+        for neighbor in adjacency[node]:
+            if neighbor not in distances:
+                distances[neighbor] = distances[node] + 1
+                pending.append(neighbor)
+    if first not in distances:
+        return None
+    suffixes = {second: second}
+    following = {}
+    for node in levels[1:]:
+        best, next_node = None, None
+        for neighbor in adjacency[node]:
+            if distances[neighbor] == distances[node] - 1:
+                candidate = node + '->' + suffixes[neighbor]
+                if best is None or candidate < best:
+                    best, next_node = candidate, neighbor
+        suffixes[node] = best
+        following[node] = next_node
+    path = [first]
+    while path[-1] != second:
+        path.append(following[path[-1]])
+    return tuple(path)
+
+
+# P3 retains the final grammar; later-phase execution remains explicitly gated.
 _VERBS = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'LOG', 'PATH',
                     'ANCESTORS', 'SEARCH', 'MERGE', 'DIFF', 'EXIT', 'QUIT'))
 _ONE_ARG = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'ANCESTORS', 'MERGE'))
-_DEFERRED = frozenset(('LOG', 'PATH', 'ANCESTORS', 'SEARCH', 'MERGE', 'DIFF'))
+_DEFERRED = frozenset(('SEARCH', 'MERGE', 'DIFF'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +429,36 @@ class CommandResult:
         object.__setattr__(self, 'values', values)
 
 
+@dataclass(frozen=True, slots=True)
+class GraphResult:
+    """Detached immutable graph query data, separate from transition results."""
+
+    verb: str
+    commits: tuple[Commit, ...] = ()
+    path: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        if self.verb not in ('LOG', 'ANCESTORS', 'PATH'):
+            raise ModelError('Invalid args')
+        if not isinstance(self.commits, (tuple, list)) or (self.path is not None
+                and not isinstance(self.path, (tuple, list))):
+            raise ModelError('Invalid args')
+        rows = tuple(self.commits)
+        if any(not isinstance(node, Commit) for node in rows):
+            raise ModelError('Invalid args')
+        path = None if self.path is None else tuple(self.path)
+        if self.verb == 'PATH':
+            if rows or path == ():
+                raise ModelError('Invalid args')
+            if path is not None:
+                for node in path:
+                    validate_text(node)
+        elif path is not None:
+            raise ModelError('Invalid args')
+        object.__setattr__(self, 'commits', rows)
+        object.__setattr__(self, 'path', path)
+
+
 def parse_command(line: str) -> Command | None:
     """Parse one raw string using POSIX shlex, without expansion or comments.
 
@@ -341,20 +480,26 @@ def parse_command(line: str) -> Command | None:
     return Command(verb, tuple(tokens[1:]))
 
 
-def execute_command(repo: Repository, command: Command) -> CommandResult:
-    """Connect a validated command to P1 state APIs, returning only success data.
+def execute_command(repo: Repository, command: Command) -> CommandResult | GraphResult:
+    """Connect a validated command to state APIs and immutable graph queries, returning only success data.
 
-    P2 capability guard: validated later-phase commands reject after the init
+    P3 capability guard: sorted LOG and later-phase commands reject after the init
     gate (DIFF is exempt). This temporary guard performs no lookup/file I/O and
-    is replaced in P3/P4/P5; it is not final-contract feature acceptance.
+    is replaced in P4/P5; it is not final-contract feature acceptance.
     """
     if not isinstance(command, Command):
         raise ModelError('Invalid args')
     verb, args = command.verb, command.arguments
     if verb not in ('INIT', 'DIFF', 'EXIT', 'QUIT'):
         repo._require_init()
-    if verb in _DEFERRED:
+    if verb in _DEFERRED or (verb == 'LOG' and args):
         raise ModelError('Command not implemented: ' + quote(verb))
+    if verb == 'LOG':
+        return GraphResult(verb, topological_order(repo.commits))
+    if verb == 'ANCESTORS':
+        return GraphResult(verb, ancestors(repo.commits, args[0]))
+    if verb == 'PATH':
+        return GraphResult(verb, path=shortest_path(repo.commits, *args))
     if verb == 'INIT':
         repo.init(args[0])
         return CommandResult(verb, (args[0],))
@@ -371,8 +516,16 @@ def execute_command(repo: Repository, command: Command) -> CommandResult:
     return CommandResult(verb)
 
 
-def format_result(result: CommandResult) -> str:
+def format_result(result: CommandResult | GraphResult) -> str:
     """Render success data with exact ASCII JSON quoting and final LF per line."""
+    if isinstance(result, GraphResult):
+        if result.verb == 'PATH':
+            return ('No path' if result.path is None else 'Path: ' + '->'.join(result.path)) + '\n'
+        if not result.commits:
+            return ('No commits' if result.verb == 'LOG' else 'No ancestors') + '\n'
+        return ''.join(f'commit {node.hash} author={quote(node.author)} '
+                       f'timestamp={node.timestamp} message={quote(node.message)}\n'
+                       for node in result.commits)
     verb, values = result.verb, result.values
     if verb == 'INIT':
         return ('Initialized repository.\nCurrent branch: "main"\n'
