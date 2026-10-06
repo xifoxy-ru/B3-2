@@ -150,7 +150,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(result.values, (H2, 'main', 'next'))
         self.assertEqual(r.next_sequence, 3)
 
-    def test_partial_deferred_guard_after_init_and_no_mutation(self):
+    def test_p5_merge_diff_errors_after_init_and_no_mutation(self):
         lines = ('MERGE missing', 'DIFF a b')
         for initialized in (False, True):
             r = Repository(clock=lambda: T)
@@ -160,8 +160,8 @@ class CLI(unittest.TestCase):
             before = r.snapshot()
             for line in lines:
                 command = parse_command(line)
-                expected = ('Command not implemented: "' + command.verb + '"'
-                            if initialized or command.verb == 'DIFF' else 'Repository not initialized')
+                expected = ('File not found: "a"' if command.verb == 'DIFF' else
+                            'Unknown branch: "missing"' if initialized else 'Repository not initialized')
                 with self.subTest(line=line, initialized=initialized):
                     with self.assertRaises(ModelError) as caught:
                         execute_command(r, command)

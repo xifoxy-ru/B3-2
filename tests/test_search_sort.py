@@ -198,7 +198,7 @@ class IntegratedP4(unittest.TestCase):
         r=Repository(clock=lambda:datetime(2026,10,6,tzinfo=timezone.utc))
         for source,expected in [('SEARCH --Author=A','Invalid args'),('LOG --sort-by=Date','Invalid args'),
                                 ('SEARCH x','Repository not initialized'),('LOG --sort-by=date','Repository not initialized'),
-                                ('DIFF x y','Command not implemented: "DIFF"')]:
+                                ('DIFF x y','File not found: "x"')]:
             with self.assertRaises(ModelError) as caught:execute_command(r,parse_command(source))
             self.assertEqual(str(caught.exception),expected)
         r.init('A');before=r.snapshot()

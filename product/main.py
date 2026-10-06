@@ -1,12 +1,14 @@
-"""Mini Git P4: atomic metadata model, validated commands and isolated REPL I/O.
+"""Mini Git P5: atomic metadata model, validated commands and isolated REPL I/O.
 
-Later-phase queries/bonuses are explicitly capability-gated. Publication copies
+All contracted queries/bonuses are implemented. Publication copies
 mappings, trading linear creation cost for a single, fault-atomic assignment.
 """
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from collections import deque
 import heapq
+import os
+import stat
 import json
 import shlex
 import sys
@@ -104,7 +106,7 @@ class Repository:
     """Own symbolic HEAD, tips, nodes, graph and postings as one atomic state.
 
     Public model API: init, branch, switch, commit, snapshot and read-only state
-    properties. The private _create_node path supports future merge parents.
+    properties and merge. The private _create_node path publishes merge parents.
     Only new-to-existing edges are published, so no cycle can be introduced.
     Clock/start injection is a constructor dependency, never a CLI option.
     """
@@ -200,6 +202,27 @@ class Repository:
         self._require_init()
         tip = self._state.branches[self._state.head]
         return self._create_node(message, () if tip is None else (tip,))
+
+    def merge(self, target: str) -> Commit | None:
+        """Create ordered current/target parents, or successful same-tip no-op.
+
+        Check existence then unborn tips before no-op; distinct tips always
+        create a new node, including ancestor relationships (no fast-forward).
+        Reuse the fault-atomic indexed publication path and session author.
+        """
+        validate_text(target)
+        self._require_init()
+        state = self._state
+        if target not in state.branches:
+            raise ModelError('Unknown branch: ' + quote(target))
+        current_tip = state.branches[state.head]
+        target_tip = state.branches[target]
+        if current_tip is None or target_tip is None:
+            raise ModelError('No commits yet')
+        if target == state.head or target_tip == current_tip:
+            return None
+        message = 'Merge branch ' + quote(target) + ' into ' + quote(state.head)
+        return self._create_node(message, (current_tip, target_tip))
 
     def _create_node(self, message: str, parents: Sequence[str]) -> Commit:
         """Validate ordered existing distinct parents, stage all data, publish once.
@@ -449,10 +472,83 @@ def shortest_path(commits: Mapping[str, Commit], first: str,
 
 
 # P3 retains the final grammar; later-phase execution remains explicitly gated.
+def read_text_lines(path: str) -> tuple[str, ...]:
+    """Read a regular UTF-8 file completely; classify precheck/open races.
+
+    Universal newlines normalize CRLF/CR. Retain BOM/U+2028 content and all
+    empty logical lines, removing exactly one final LF terminator.
+    """
+    validate_text(path)
+    try:
+        info = os.stat(path)
+        if not stat.S_ISREG(info.st_mode):
+            raise ModelError('Not a file: ' + quote(path))
+        if not os.access(path, os.R_OK):
+            raise ModelError('Permission denied: ' + quote(path))
+        with open(path, 'r', encoding='utf-8', errors='strict', newline=None) as source:
+            text = source.read()
+    except (FileNotFoundError, NotADirectoryError):
+        raise ModelError('File not found: ' + quote(path)) from None
+    except IsADirectoryError:
+        raise ModelError('Not a file: ' + quote(path)) from None
+    except PermissionError:
+        raise ModelError('Permission denied: ' + quote(path)) from None
+    except UnicodeDecodeError:
+        raise ModelError('Invalid UTF-8: ' + quote(path)) from None
+    except OSError:
+        raise ModelError('Cannot read file: ' + quote(path)) from None
+    if not text:
+        return ()
+    if text.endswith('\n'):
+        text = text[:-1]
+    return tuple(text.split('\n'))
+
+
+def line_diff(old: Sequence[str], new: Sequence[str]) -> tuple[tuple[str, str], ...]:
+    """Full direct suffix-LCS table, common first, deletion on length ties.
+
+    O(m*n) cells/time plus line equality costs; O(m+n) output and full input
+    storage are additional. No implicit size limit or truncation.
+    """
+    m, n = len(old), len(new)
+    table = [[0] * (n + 1) for _ in range(m + 1)]
+    for i in range(m - 1, -1, -1):
+        for j in range(n - 1, -1, -1):
+            table[i][j] = (1 + table[i + 1][j + 1] if old[i] == new[j]
+                           else max(table[i + 1][j], table[i][j + 1]))
+    rows = []
+    i = j = 0
+    while i < m and j < n:
+        if old[i] == new[j]:
+            rows.append(('  ', old[i])); i += 1; j += 1
+        elif table[i + 1][j] >= table[i][j + 1]:
+            rows.append(('- ', old[i])); i += 1
+        else:
+            rows.append(('+ ', new[j])); j += 1
+    rows.extend(('- ', old[k]) for k in range(i, m))
+    rows.extend(('+ ', new[k]) for k in range(j, n))
+    return tuple(rows)
+
+
+@dataclass(frozen=True, slots=True)
+class DiffResult:
+    """Detached logical-line edit rows, safe for ASCII JSON rendering."""
+    rows: tuple[tuple[str, str], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.rows, (tuple, list)):
+            raise ModelError('Invalid args')
+        rows = []
+        for row in self.rows:
+            if not isinstance(row, (tuple, list)) or len(row) != 2 or row[0] not in ('  ', '- ', '+ ') or type(row[1]) is not str:
+                raise ModelError('Invalid args')
+            rows.append(tuple(row))
+        object.__setattr__(self, 'rows', tuple(rows))
+
+
 _VERBS = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'LOG', 'PATH',
                     'ANCESTORS', 'SEARCH', 'MERGE', 'DIFF', 'EXIT', 'QUIT'))
 _ONE_ARG = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'ANCESTORS', 'MERGE'))
-_DEFERRED = frozenset(('MERGE', 'DIFF'))
 
 
 @dataclass(frozen=True, slots=True)
@@ -501,7 +597,7 @@ class CommandResult:
     """Immutable success data; values are user, branch, or hash/branch/message.
 
     EXIT/QUIT contain no values. No result or formatter performs I/O.
-    Deferred verbs cannot produce success data in this partial build.
+    MERGE has either no values for no-op or COMMIT-compatible values.
     """
 
     verb: str
@@ -509,13 +605,14 @@ class CommandResult:
 
     def __post_init__(self) -> None:
         counts = {'INIT': 1, 'BRANCH': 1, 'SWITCH': 1, 'COMMIT': 3,
-                  'EXIT': 0, 'QUIT': 0}
+                  'EXIT': 0, 'QUIT': 0, 'MERGE': (0, 3)}
         if type(self.verb) is not str or self.verb not in counts or not isinstance(
             self.values, (tuple, list)
         ):
             raise ModelError('Invalid args')
         values = tuple(self.values)
-        if len(values) != counts[self.verb]:
+        allowed = counts[self.verb] if isinstance(counts[self.verb], tuple) else (counts[self.verb],)
+        if len(values) not in allowed:
             raise ModelError('Invalid args')
         for value in values:
             validate_text(value)
@@ -573,20 +670,26 @@ def parse_command(line: str) -> Command | None:
     return Command(verb, tuple(tokens[1:]))
 
 
-def execute_command(repo: Repository, command: Command) -> CommandResult | GraphResult:
+def execute_command(repo: Repository, command: Command) -> CommandResult | GraphResult | DiffResult:
     """Connect a validated command to state APIs and immutable graph queries, returning only success data.
 
-    P5 capability guard: MERGE/DIFF reject after the init gate (DIFF exempt).
-    SEARCH visits only index candidates. Sorted LOG uses pure ascending keys
-    across the whole store, independently of basic LOG parent precedence.
+    All contracted commands are supported; DIFF reads both inputs and computes
+    all rows before formatter I/O. SEARCH visits only index candidates; sorted
+    LOG uses pure ascending keys independently of parent precedence.
     """
     if not isinstance(command, Command):
         raise ModelError('Invalid args')
     verb, args = command.verb, command.arguments
     if verb not in ('INIT', 'DIFF', 'EXIT', 'QUIT'):
         repo._require_init()
-    if verb in _DEFERRED:
-        raise ModelError('Command not implemented: ' + quote(verb))
+    if verb == 'DIFF':
+        old = read_text_lines(args[0])
+        new = read_text_lines(args[1])
+        return DiffResult(line_diff(old, new))
+    if verb == 'MERGE':
+        branch = repo.head
+        node = repo.merge(args[0])
+        return CommandResult(verb, () if node is None else (node.hash, branch, node.message))
     if verb == 'LOG':
         if args:
             sort_key = (lambda node: (node.timestamp, node.sequence)) if args[0] == '--sort-by=date' else (lambda node: (node.author, node.sequence))
@@ -618,8 +721,10 @@ def execute_command(repo: Repository, command: Command) -> CommandResult | Graph
     return CommandResult(verb)
 
 
-def format_result(result: CommandResult | GraphResult) -> str:
+def format_result(result: CommandResult | GraphResult | DiffResult) -> str:
     """Render success data with exact ASCII JSON quoting and final LF per line."""
+    if isinstance(result, DiffResult):
+        return ''.join(prefix + quote(line) + '\n' for prefix, line in result.rows) if result.rows else 'No differences\n'
     if isinstance(result, GraphResult):
         if result.verb == 'PATH':
             return ('No path' if result.path is None else 'Path: ' + '->'.join(result.path)) + '\n'
@@ -636,7 +741,9 @@ def format_result(result: CommandResult | GraphResult) -> str:
         return 'Created branch: ' + quote(values[0]) + '\n'
     if verb == 'SWITCH':
         return 'Switched to branch: ' + quote(values[0]) + '\n'
-    if verb == 'COMMIT':
+    if verb == 'MERGE' and not values:
+        return 'Already up to date\n'
+    if verb in ('COMMIT', 'MERGE'):
         return f'Committed {values[0]} on {quote(values[1])}: {quote(values[2])}\n'
     return ''
 
