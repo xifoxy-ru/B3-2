@@ -1,33 +1,219 @@
 # Mini Git
 
-A standard-library Python program for an in-memory commit graph. Run from this directory:
+커밋 메타데이터, 브랜치, 그래프 탐색, 역색인 검색과 직접 구현한 정렬을 배우는 Python 프로그램이다. 저장소는 실행 중 메모리에만 존재하며 프로그램을 끝내면 사라진다. 파일 추적·스테이징·커밋별 파일 저장·내용 병합·영속 저장·네트워크 기능은 없다. `DIFF`만 외부 텍스트 파일 두 개를 읽어 독립적으로 비교한다.
+
+## 실행과 구성
+
+Python 3.10 이상과 표준 라이브러리만 사용한다. 프로젝트 디렉터리에서 실행한다.
 
 ```sh
 python3 main.py
 ```
 
-Python 3.10+ is the target; current checks used Python 3.14.6. State lasts only for the running session. This program stores commit metadata, branches and search indexes; it does not track working files or persist repositories.
+실제 실행·측정 환경은 Python 3.14.6이다. 3.10 문법과 사용 API는 정적으로 확인했지만 Python 3.10 인터프리터 실행 결과는 없다. 새로운 패키지 설치는 필요하지 않다.
 
-Start with `INIT <user_name>`, then `COMMIT <message>`. Use quotes for arguments containing spaces. Commands are case-insensitive; option spelling is case-sensitive.
+- `main.py`: 불변 `Commit`, 원자적 상태를 소유하는 `Repository`, 그래프·검색·정렬·파일 비교 함수와 파서·실행기·포매터·REPL이 한 파일 안에서 분리되어 있다.
+- `tests/`: 모델, 입력/출력, 그래프, 검색/정렬, 병합/파일 비교와 여러 기능을 잇는 통합 테스트.
+- `tooling/benchmark_sort.py`: 두 정렬의 재현 가능한 입력·측정·정확성 검사를 담당한다.
 
-- `BRANCH <name>` and `SWITCH <name>` manage branch tips.
-- `LOG`, `LOG --sort-by=date`, and `LOG --sort-by=author` list all commits.
-- `ANCESTORS <hash>` and `PATH <hash1> <hash2>` query the graph.
-- `SEARCH <keywords>` matches all space-separated lowercase tokens; `SEARCH --author=<name>` matches the exact author.
-- `MERGE <branch>` makes a two-parent metadata commit for distinct tips, including ancestor relationships. Merging the current branch or identical tips succeeds without changes; unborn tips are rejected. It does not merge file contents.
-- `DIFF <file1> <file2>` compares external UTF-8 text files line by line using LCS. Large inputs require O(mn) table space and time, plus text and output costs.
-- `EXIT` or `QUIT` ends the session. EOF also exits.
+`import main`이나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr와 종료 코드를 맡는다.
 
-Run the five existing test suites from this directory:
+## 커밋, 브랜치와 실패 원자성
+
+커밋은 `hash`, `message`, `author`, UTC `timestamp`, 순서 있는 `parents`, 생성 `sequence`를 담는 불변 노드다. ID는 세션마다 `c0000000000000001`부터 증가하는 `c` + 16자리 소문자 hexadecimal이며 최대값은 `cffffffffffffffff`다. 세션 사이 같은 ID는 가능하다. timestamp는 `YYYY-MM-DDTHH:MM:SS.ffffffZ`이고 시계가 같거나 뒤로 가도 생성 sequence로 동률을 구분한다.
+
+브랜치는 커밋을 복제하지 않고 tip ID를 가리킨다. HEAD는 현재 브랜치 **이름**을 가리키는 symbolic 상태다. `INIT` 직후 `main`의 tip은 없는 unborn 상태이며 첫 `COMMIT`은 부모가 없고 이후 커밋은 현재 tip 하나를 부모로 갖는다. `BRANCH`는 현재 tip을 공유하고 `SWITCH`는 HEAD만 바꾼다. 첫 커밋 전 새 브랜치 생성은 거부한다. 작성자는 세션 INIT 사용자로 고정되고 작성자 변경 명령은 없다.
+
+새 노드는 기존의 서로 다른 부모만 참조하며 기존 노드/edge를 바꾸지 않는다. 새 노드에서 이미 있는 노드로만 부모 연결을 추가하므로 cycle이 생길 수 없고 DAG를 유지한다. 병합은 두 부모를 가지지만 탐색 함수 자체는 부모 수를 두 개로 제한하지 않는다.
+
+모델은 새 mappings·postings·인접정보와 다음 allocator 값을 먼저 구성한 뒤 상태 참조를 한 번 바꿔 함께 공개한다. 검증 오류나 공개 전 clock/생성 실패에서는 사용자·HEAD·브랜치·모든 커밋 필드·부모/자식 관계·두 역색인·다음 ID가 보존된다. 성공 no-op과 읽기 조회도 이 상태 전체를 바꾸지 않는다. 단, 모델이 성공 공개된 뒤 stdout 쓰기에 실패하면 이미 만들어진 커밋을 되돌리는 출력 트랜잭션은 제공하지 않는다.
+
+## 입력 문법과 명령
+
+입력 한 줄은 POSIX `shlex.split(..., comments=False)`로 분해한다. 공백이 있는 인자는 작은따옴표나 큰따옴표로 묶고 backslash는 POSIX shlex 규칙을 따른다. shell 실행·변수 확장·주석 처리를 하지 않으므로 `#`, `$`, backtick은 일반 문자다. 줄바꿈은 입력 명령의 경계다.
+
+명령 verb만 대소문자를 무시한다. 옵션 이름과 `date`, `author`는 소문자 정확 일치다. 이름·작성자·메시지·경로의 원형, 대소문자, 앞뒤 공백은 보존하되 공백뿐인 값, 빈 값, Unicode `Cc` 제어문자는 거부한다. Unicode와 따옴표를 쓸 수 있고 브랜치 이름에 실제 Git ref 규칙을 추가하지 않는다. 브랜치와 hash는 서로 다른 참조이며 hash prefix 조회는 없다.
+
+| 명령 | 인자와 동작 |
+|---|---|
+| `INIT <user>` | 인자 1개, 세션 사용자와 unborn main 초기화; 반복 INIT 거부 |
+| `COMMIT <message>` | 인자 1개, 현재 tip을 부모로 새 메타데이터 커밋 |
+| `BRANCH <name>` | 인자 1개, 현재 tip으로 새 브랜치; 중복 이름 거부 |
+| `SWITCH <name>` | 인자 1개, 정확한 브랜치 이름으로 HEAD 변경; 현재 이름이면 성공 no-op |
+| `LOG` | 전체 저장소를 부모 우선으로 출력 |
+| `LOG --sort-by=date` | 전체 저장소를 `(timestamp, sequence)` 오름차순으로 출력 |
+| `LOG --sort-by=author` | 전체 저장소를 `(author, sequence)` Unicode code point 오름차순으로 출력 |
+| `PATH <hash1> <hash2>` | 인자 2개, 부모 연결을 무방향으로 본 최단 경로 |
+| `ANCESTORS <hash>` | 인자 1개, 자신을 제외한 모든 조상을 중복 없이 출력 |
+| `SEARCH <query>` | 인자 1개, split/lower로 얻은 정확 token들의 AND 검색 |
+| `SEARCH --author=<name>` | 옵션 토큰 1개, 작성자 원형 정확 일치 검색 |
+| `MERGE <branch>` | 인자 1개, 현재/대상 tip의 순서 있는 두 부모 메타데이터 커밋 |
+| `DIFF <file1> <file2>` | 인자 2개, 외부 UTF-8 파일의 줄 단위 LCS 비교; INIT 불필요 |
+| `EXIT` 또는 `QUIT` | 인자 없음, 종료; INIT 불필요 |
+
+LOG/SEARCH만 옵션을 해석한다. `SEARCH --author="Alice Kim"`은 한 토큰이지만 `SEARCH --author Alice`, 옵션+query, 중복 옵션, `LOG --sort-by=DATE`는 `Invalid args`다. 따옴표로 `"--unknown"`을 감싸도 SEARCH의 예약 옵션 해석을 피할 수 없다. 다른 명령에서는 `COMMIT --fix`, `BRANCH --author=x`처럼 옵션 모양 값도 일반 문자열이다.
+
+LOG와 SEARCH는 현재 브랜치 도달 범위가 아닌 **전체 저장소**를 조회한다. keyword는 `message.split()`의 각 token을 `.lower()`한 집합으로 만들며 구두점을 제거하지 않는다. `login`과 `login,`은 다르다. query도 같은 방법으로 중복을 없애 교집합을 구하므로 `SEARCH "payment login login"`은 login과 payment를 모두 포함한 커밋을 찾는다. 단어 순서/연속 구문/부분문자열 검색이 아니다. 작성자 검색과 브랜치 이름은 case-sensitive다.
+
+### 실행 예
+
+다음 블록은 stdin에 넣을 입력이다. 프로그램은 입력을 echo하지 않는다. 프롬프트는 입력을 시도할 때마다 stdout에 `mini-git> `를 flush한다.
+
+```text
+INIT Alice
+COMMIT "login root"
+BRANCH feature
+COMMIT "main work"
+SWITCH feature
+COMMIT "feature work"
+SWITCH main
+MERGE feature
+PATH c0000000000000002 c0000000000000003
+ANCESTORS c0000000000000004
+EXIT
+```
+
+stdout 예시는 다음과 같다. `<UTC1>`, `<UTC2>`, `<UTC3>`는 실행 때 정해지는 실제 6자리 소수 UTC timestamp의 표시용 placeholder이며 프로그램이 그대로 출력하는 문자열이 아니다. ID는 새 세션에서 이 입력 순서대로 결정된다.
+
+```text
+mini-git> Initialized repository.
+Current branch: "main"
+Current user: "Alice"
+mini-git> Committed c0000000000000001 on "main": "login root"
+mini-git> Created branch: "feature"
+mini-git> Committed c0000000000000002 on "main": "main work"
+mini-git> Switched to branch: "feature"
+mini-git> Committed c0000000000000003 on "feature": "feature work"
+mini-git> Switched to branch: "main"
+mini-git> Committed c0000000000000004 on "main": "Merge branch \"feature\" into \"main\""
+mini-git> Path: c0000000000000002->c0000000000000001->c0000000000000003
+mini-git> commit c0000000000000001 author="Alice" timestamp=<UTC1> message="login root"
+commit c0000000000000002 author="Alice" timestamp=<UTC2> message="main work"
+commit c0000000000000003 author="Alice" timestamp=<UTC3> message="feature work"
+mini-git> ␠
+```
+
+위 예시의 마지막 `␠`는 실제 프롬프트의 마지막 공백 한 글자를 눈에 보이게 표시한다. 그 뒤에는 줄바꿈이 없다.
+
+일반 커밋 행은 `commit H author=Q(author) timestamp=T message=Q(message)`이고 사용자 문자열·파일 줄은 `json.dumps(..., ensure_ascii=True)`의 Q로 표시한다. Unicode는 `\u....`, 따옴표와 제어문자는 escape되어 출력 행 경계를 보존한다. 기본 LOG가 비면 `No commits`, SEARCH가 비면 `No matches`, root의 조상이 없으면 `No ancestors`, 유효하지만 단절된 PATH는 `No path`다. 같은 노드의 PATH는 그 hash 하나다. 없는 hash는 빈 결과 대신 오류다.
+
+### 오류, 출력 채널과 종료
+
+명령 오류는 stderr에 한 줄을 쓰고 다음 입력을 받는다. 실패한 명령의 성공 결과는 stdout에 없지만 이미 출력한 프롬프트는 남는다. 빈/공백 줄은 프롬프트 이후 결과 없이 넘어간다. 정상 EXIT/QUIT와 EOF는 종료 코드 0이고 이전 명령 오류가 있어도 정상 종료 코드는 0이다. EOF를 확인하는 마지막 입력 시도에도 프롬프트가 생긴다. KeyboardInterrupt는 stderr `Interrupted`와 코드 130, 예상하지 못한 내부/I/O 오류는 traceback 대신 `Internal error`와 코드 1로 종료한다.
+
+| 상황 | stderr 한 줄 |
+|---|---|
+| 알 수 없는 verb | `Unknown command: Q(original_verb)` |
+| arity/옵션/빈 값/제어문자/따옴표·escape 오류 | `Invalid args` |
+| 초기화 전 저장소 명령 | `Repository not initialized` |
+| 반복 INIT | `Repository already initialized` |
+| 중복 BRANCH | `Branch already exists: Q(name)` |
+| 없는 브랜치 / 커밋 | `Unknown branch: Q(name)` / `Unknown commit: Q(hash)` |
+| 첫 커밋 전 BRANCH 또는 unborn MERGE | `No commits yet` |
+| 최대 ID 다음 생성 | `Hash space exhausted` |
+
+파싱·arity·옵션·문자열 검증이 초기화/참조 검사보다 먼저다. BRANCH는 중복 이름을 unborn 검사보다 먼저 본다. PATH는 첫 hash부터 검증한다. MERGE는 대상 존재, 현재/대상 unborn, no-op 순서로 검사한다. 한 명령에서는 첫 해당 오류만 출력하며 다음 정상 COMMIT은 실패가 없었던 다음 ID를 사용한다.
+
+## MERGE의 의미
+
+서로 다른 유효 tip이면 현재 tip을 첫 부모, 대상 tip을 둘째 부모로 새 커밋을 만든다. 대상이 현재의 조상이거나 반대 조상 관계여도 fast-forward 없이 두 부모를 만든다. message는 정확히 `Merge branch Q(target) into Q(current)`이며 작성자는 INIT 사용자다. 현재 브랜치만 새 tip으로 전진하고 두 역색인과 부모/자식 인접정보를 함께 갱신한다.
+
+같은 브랜치나 같은 tip이면 `Already up to date` 성공 no-op이고 allocator·clock·상태를 바꾸지 않는다. tip이 unborn이면 이 no-op 판정보다 먼저 `No commits yet`다. 이는 파일 내용을 합치는 Git merge가 아니라 메타데이터 DAG 병합이다.
+
+## DIFF의 줄·파일 규칙
+
+경로는 실행 cwd 기준 상대 경로나 절대 경로다. regular file로 해석되는 symlink는 허용한다. 파일은 strict UTF-8로 전부 읽는다. BOM U+FEFF와 U+2028은 내용으로 남긴다. CRLF/CR을 LF로 정규화하고 마지막 LF **한 개**만 terminator로 제거해 나머지 빈 줄을 보존한다.
+
+| 파일 내용 | logical lines |
+|---|---|
+| 빈 파일 | `[]` |
+| `a`, `a\n`, `a\r\n` | `["a"]` |
+| `a\n\n` | `["a", ""]` |
+| `\n` | `[""]` |
+
+직접 suffix-LCS 표로 최대 공통 부분 수열을 찾는다. 현재 줄이 같으면 common을 먼저 소비하고, 다르면 남은 LCS 길이가 큰 쪽을 따른다. 길이 동률은 old 삭제를 먼저 소비한다. old/new 각각의 원래 순서는 보존한다. 출력은 common `  Q(line)`, 삭제 `- Q(line)`, 추가 `+ Q(line)`이다. old가 `a,b,a`, new가 `a,a,b`이면 다음과 같다.
+
+```text
+  "a"
+- "b"
+  "a"
++ "b"
+```
+
+같은 비어 있지 않은 파일도 common 전부를 출력하고 **양쪽 모두 빈 파일일 때만** `No differences`다. 마지막 개행 유무는 차이로 출력하지 않는다. 예를 들어 empty와 LF 하나의 비교는 `+ ""`다.
+
+첫 파일을 읽은 뒤 둘째 파일을 읽는다. missing/non-file/permission/UTF-8/기타 OSError는 각각 `File not found: Q(path)`, `Not a file: Q(path)`, `Permission denied: Q(path)`, `Invalid UTF-8: Q(path)`, `Cannot read file: Q(path)`다. 사전 검사 뒤 실제 open/read에서 생기는 race도 같은 분류로 처리한다. 양쪽 읽기와 비교가 끝나기 전 결과를 출력하지 않으므로 둘째 파일 실패에도 첫 파일 common 같은 부분 결과를 내보내지 않는다. 입력 파일과 저장소는 바뀌지 않는다.
+
+큰 입력을 임의로 자르거나 제한하지 않는다. 전체 LCS table은 `(m+1)×(n+1)` cells이며 큰 파일에서 시간·메모리가 크게 증가한다. 내용 병합이나 커밋별 파일 비교는 아니다.
+
+## 탐색·역색인·정렬의 동작과 비용
+
+아래 비용은 일관된 DAG와 평균 hash lookup, 기본 cell/참조 연산을 기준으로 한다. 문자열 hash/비교·key 호출·메시지 처리와 출력 문자 수 비용은 별도로 포함해야 한다. `N,E`는 전체 노드/부모 edge 수, `A,E_A`는 도달 조상/edge, `C,R`은 검색 후보 수와 그 후보에서 검사한 **모든** parent 참조 수, `L`은 완성 경로 문자열의 최대 문자 수다.
+
+| 기능 | 핵심 알고리즘과 비용 |
+|---|---|
+| 기본 LOG | Kahn 방식으로 indegree0 중 최소 생성 sequence를 heap에서 고른다. 모든 부모가 자식보다 먼저; `O(N+E+N log N)` 시간, `O(N+E)` 임시 공간. 합성 같은 sequence에서는 hash 비교도 필요하다. |
+| ANCESTORS | parent 방향 도달 집합을 모아 자신 제외·중복 제거 후 그 유도 DAG에 같은 순서를 적용한다. `O(A+E_A+A log A)` 시간, `O(A+E_A)` 공간. |
+| PATH | 부모 edge를 무방향 adjacency로 만들고 BFS 거리, 거리가 줄어드는 edge의 최소 **전체 suffix 문자열**을 계산한다. 그래프/BFS `O(N+E)` + suffix 구성/비교 최악 `O(E×L)` 시간; 그래프와 suffix 저장 `O(N+E+N×L)` 공간. 모든 경로를 열거하지 않는다. |
+| SEARCH | query split/lower/dedup·문자열 hash + 가장 작은 posting 복사/교집합 + 후보 lookup/parent 검사/유도 DAG 순서 `O(C+R+C log C)`. 공간은 복사한 posting과 후보 유도 그래프. 전체 commits를 iterate/items/values로 훑어 여과하지 않는다. 없는 posting은 즉시 empty다. |
+| author SEARCH | 원형 author hash/정확 posting 조회 + 위 후보 그래프 비용. 대소문자 normalization이나 전체 저장소 scan이 없다. |
+| 옵션 LOG | 전체 N개를 복사하고 직접 merge sort로 `(timestamp, sequence)` 또는 `(author, sequence)` 오름차순 정렬한다. 선택키 우선이므로 부모보다 자식이 먼저일 수도 있다. |
+| DIFF | 입력 읽기/decoding + `(m+1)(n+1)` cells와 줄 equality 계산 + `O(m+n)` rows 생성. 줄 equality에는 문자열 길이 비용이 추가된다. full table + 입력/출력 문자 저장이 필요하며 한쪽 empty여도 배열·출력 비용이 있다. |
+
+PATH의 동률은 최소 edge 수 경로의 **완성 `H1->H2->...` 문자열** 사전순이다. 이웃 hash만 정렬하면 충분하지 않다. 합성 예에서 `a`는 `a!`보다 먼저지만 `s->a!->t`는 `s->a->t`보다 작다(`!`가 separator `-`보다 작음). 구현은 거리 감소 edge별 전체 suffix를 비교해 가변 길이/common-prefix ID에서도 올바른 결과를 고른다.
+
+SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 결과 순서도 후보 ID로만 노드를 읽고 후보 parent membership을 검사하는 **유도 그래프**에서 구한다. 후보 외 부모는 그 유도 그래프의 edge가 아니다. 많은 비후보가 있다고 모든 저장소를 scan하지 않지만 posting 교집합과 후보 graph 비용까지 있어 검색 전체가 상수 시간은 아니다. 출력 Q 렌더링과 총 문자 수도 별도다.
+
+### 안정 정렬
+
+둘 다 새 리스트를 반환하고 원본 입력을 바꾸지 않는다. 동일하고 일관된 key에 대해 동률은 입력 상대 순서를 유지한다. 표준 `sorted()`/`.sort()`나 그래프 전용 라이브러리를 사용하지 않고 직접 구현한다.
+
+| 정렬 | 비교/이동 수 | 메모리와 key 비용 |
+|---|---|---|
+| merge sort | 평균·최악 `O(n log n)` | 입력 copy/장식과 key 계산 n회; live 임시 배열 `O(n)`, 재귀 stack `O(log n)`. equal key에서 왼쪽을 먼저 선택해 안정성 유지. |
+| insertion sort | best `O(n)`, 평균·최악 `O(n²)` | 반환 copy `O(n)` 외 상태 `O(1)`. 이번 삽입 key는 한 번, 선행 key는 비교마다 다시 계산하므로 key 호출·문자열 비교 비용을 더해야 한다. 같을 때 이동하지 않아 안정성 유지. |
+
+### 상태 생성 비용
+
+hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits/parents/children mappings, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 이번 부모의 child set, 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. 기존 불변 노드와 바뀌지 않은 postings는 공유한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
+
+## 테스트와 측정
+
+프로젝트 root에서 전체 테스트를 실행한다.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The benchmark compares the implemented stable merge and insertion sorts using one warmup and five measured runs for each of four distributions at sizes 100, 1000 and 5000. It records correctness, raw timings, medians and environment information. Generate an output explicitly (the larger insertion-sort cases take time):
+현재 74개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+
+측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 
 ```sh
-python3 tooling/benchmark_sort.py --output benchmark_results.json
+python3 tooling/benchmark_sort.py --output /tmp/mini-git-benchmark.json
 ```
 
-Merge sort has average/worst O(n log n) comparison cost; insertion sort has average/worst O(n²) comparison/move cost. Timing is environment-dependent and demonstrates no guaranteed speed ratio.
+프로토콜은 `Random(20261006)` **하나**를 사용해 크기100→1000→5000, 각 크기에서 random→ascending→descending→duplicate-heavy 순서로 12개 dataset을 만든다. random은 n개 `randrange(0,10*n)`, ascending은 `range(n)`, descending은 `range(n-1,-1,-1)`, duplicate-heavy는 n개 `randrange(0,10)`이다. 입력 digest는 compact JSON integer list UTF-8의 SHA-256이다.
+
+각 dataset/정렬에 warmup1회·measured5회다. warmup과 measured0/2/4는 merge→insertion, measured1/3은 insertion→merge다. 매 실행 같은 원본의 fresh copy를 준비하고 `perf_counter_ns()`는 **정렬 호출만** 잰다. 입력 생성·fresh copy·검증·출력은 timing 밖이고 정렬 함수 자체의 copy/할당은 안에 포함한다. 검증은 nondecreasing order, Counter multiset 동등, 별도 tag fixture의 안정성이다. 어느 정렬이든 실패하면 dataset 전체를 invalid로 표시하고 양쪽 median은 null이다. 중앙값은 직접 `insertion_sort(raw_ns)[2]`로 구한다.
+
+### 실제 관측 중앙값
+
+관측 시각 UTC `2026-10-07T01:51:10.219360+00:00`. Python3.14.6, Clang21.0.0, Darwin/macOS27.0, arm64, CPU 식별 값 `arm`에서 실행했다. 구체 CPU 모델은 이 값만으로 특정하지 않는다. 아래 12개 dataset 모두 양쪽 정확성 검증이 유효했다. 단위는 **ns**, 각 칸은 measured5회의 중앙값이며 원값은 실행마다 달라진다.
+
+| 크기 | 분포 | merge 중앙값(ns) | insertion 중앙값(ns) |
+|---|---|---:|---:|
+| 100 | random | 78500 | 119625 |
+| 100 | ascending | 57166 | 8083 |
+| 100 | descending | 61167 | 243209 |
+| 100 | duplicate-heavy | 73166 | 112167 |
+| 1000 | random | 982542 | 14096000 |
+| 1000 | ascending | 687875 | 85666 |
+| 1000 | descending | 720792 | 27166917 |
+| 1000 | duplicate-heavy | 928375 | 12778958 |
+| 5000 | random | 5966125 | 381976292 |
+| 5000 | ascending | 3925417 | 443959 |
+| 5000 | descending | 4349167 | 741022875 |
+| 5000 | duplicate-heavy | 5671167 | 328543542 |
+
+이 환경에서는 ascending에서 삽입 정렬의 이동이 거의 없어 작은 상수가 드러났고, random/descending/duplicate-heavy의 큰 입력에서는 이차 비용이 커졌다. 이는 이번 입력·환경·실행의 관측이다. 항상 한 알고리즘이 빠르거나 특정 배수 이상이어야 한다는 보장은 없다. clock 해상도, OS scheduling/cache, CPU 및 Python 구현 차이가 영향을 준다. 실제 결과 비교에는 동일 입력 digest·timing 범위·정확성·실행 환경을 함께 확인한다.
