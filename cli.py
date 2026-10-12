@@ -5,7 +5,7 @@ import shlex
 import stat
 import sys
 
-from algorithms import (ancestors, line_diff, merge_sort, search_author,
+from algorithms import (ancestors, creation_order, line_diff, merge_sort, search_author,
                         search_keywords, shortest_path, topological_order)
 from repository import Commit, ModelError, Repository, quote, validate_text
 
@@ -203,19 +203,23 @@ def execute_command(repo: Repository, command: Command) -> CommandResult | Graph
         branch = repo.head
         node = repo.merge(args[0])
         return CommandResult(verb, () if node is None else (node.hash, branch, node.message))
+    # Only the model's append-only state guarantees increasing parent sequences.
+    # Generic helper/duck-typed graph fixtures retain Kahn ordering.
+    order = creation_order if isinstance(repo, Repository) else None
     if verb == 'LOG':
         if args:
             sort_key = (lambda node: (node.timestamp, node.sequence)) if args[0] == '--sort-by=date' else (lambda node: (node.author, node.sequence))
             return GraphResult(verb, merge_sort(tuple(repo.commits.values()), key=sort_key))
-        return GraphResult(verb, topological_order(repo.commits))
+        return GraphResult(verb, tuple(repo.commits.values()) if order is not None
+                           else topological_order(repo.commits))
     if verb == 'SEARCH':
         if args[0].startswith('--author='):
-            rows = search_author(repo.commits, repo.author_index, args[0][len('--author='):])
+            rows = search_author(repo.commits, repo.author_index, args[0][len('--author='):], order=order)
         else:
-            rows = search_keywords(repo.commits, repo.keyword_index, args[0])
+            rows = search_keywords(repo.commits, repo.keyword_index, args[0], order=order)
         return GraphResult(verb, rows)
     if verb == 'ANCESTORS':
-        return GraphResult(verb, ancestors(repo.commits, args[0]))
+        return GraphResult(verb, ancestors(repo.commits, args[0], order=order))
     if verb == 'PATH':
         return GraphResult(verb, path=shortest_path(repo.commits, *args))
     if verb == 'INIT':

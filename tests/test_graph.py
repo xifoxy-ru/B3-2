@@ -5,9 +5,11 @@ from itertools import combinations
 from types import MappingProxyType
 import io
 import unittest
+import random
+from unittest.mock import patch
 from repository import Commit, ModelError, Repository
 from cli import GraphResult, execute_command, format_result, parse_command, run_repl
-from algorithms import ancestors, shortest_path, topological_order
+from algorithms import ancestors, creation_order, shortest_path, topological_order
 T = '2026-10-06T00:00:00.000000Z'
 
 def view(entries):
@@ -118,6 +120,39 @@ class Graph(unittest.TestCase):
             self.assertIs(r.snapshot(), before)
         self.assertEqual(r.commit('next').hash, 'c0000000000000005')
         self.assertEqual(before.next_sequence, 5)
+
+    def test_normal_generated_branches_merges_and_induced_subsets(self):
+        for seed in range(8):
+            rng = random.Random(seed)
+            repo = Repository(clock=lambda: datetime(2026, 10, 6, tzinfo=timezone.utc))
+            repo.init('A'); repo.commit('match root')
+            repo.branch('left'); repo.branch('right')
+            for i in range(15):
+                repo.switch(rng.choice(('main', 'left', 'right')))
+                if i % 3 == 0:
+                    repo.merge(rng.choice(('main', 'left', 'right')))
+                else:
+                    repo.commit('match' if i % 2 else 'other')
+            graph = repo.commits
+            hashes = tuple(graph)
+            self.assertEqual(tuple(graph.values()), topological_order(graph))
+            for _ in range(40):
+                subset = frozenset(h for h in hashes if rng.randrange(2))
+                self.assertEqual(creation_order(graph, subset), topological_order(graph, subset))
+            expected_ancestors = {h: ancestors(graph, h) for h in hashes}
+            before = repo.snapshot()
+            with patch('algorithms.topological_order', side_effect=AssertionError('Kahn')), \
+                 patch('cli.topological_order', side_effect=AssertionError('Kahn')):
+                self.assertEqual(execute_command(repo, parse_command('LOG')).commits,
+                                 tuple(graph.values()))
+                for h in hashes:
+                    self.assertEqual(execute_command(repo, parse_command('ANCESTORS ' + h)).commits,
+                                     expected_ancestors[h])
+                for source, subset in [('SEARCH match', repo.keyword_index['match']),
+                                       ('SEARCH --author=A', repo.author_index['A'])]:
+                    self.assertEqual(execute_command(repo, parse_command(source)).commits,
+                                     creation_order(graph, subset))
+            self.assertIs(repo.snapshot(), before)
 
     def test_immutable_results_views_and_exact_unicode_rows(self):
         g = view([('root', (), 1)]); rows = [g['root']]; result = GraphResult('LOG', rows); rows.clear()

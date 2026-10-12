@@ -10,9 +10,10 @@ import json
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 from repository import Commit, ModelError, Repository
 from cli import GraphResult, execute_command, format_result, parse_command, run_repl
-from algorithms import insertion_sort, merge_sort, search_author, search_keywords
+from algorithms import creation_order, insertion_sort, merge_sort, search_author, search_keywords
 
 T = '2026-10-06T00:00:00.000000Z'
 
@@ -76,7 +77,8 @@ class IndexedSearch(unittest.TestCase):
                          for i in range(hidden_count)})
             limited = NoScan(data, frozenset(('s2', 's3')))
             self.assertEqual(ids(search_keywords(limited, keywords, 'PAYMENT login')), ('s2', 's3'))
-            self.assertEqual(len(limited.lookups), 6)
+            self.assertEqual(set(limited.lookups), {'s2', 's3'})
+            self.assertLessEqual(len(limited.lookups), 3 * len(limited.allowed))
             output_view = NoScan(data, frozenset(('s2', 's3')))
             fake = SimpleNamespace(commits=output_view, keyword_index=keywords,
                                    author_index=authors, _require_init=lambda:None)
@@ -84,13 +86,58 @@ class IndexedSearch(unittest.TestCase):
             self.assertEqual(rendered,
                 f'commit s2 author="Bob" timestamp={T} message="login payment"\n'
                 f'commit s3 author="Alice" timestamp={T} message="payment login"\n')
-            self.assertEqual(len(output_view.lookups),6)
+            self.assertEqual(set(output_view.lookups), {'s2', 's3'})
+            self.assertLessEqual(len(output_view.lookups), 3 * len(output_view.allowed))
             author_view = NoScan(data, frozenset(('s1', 's3')))
             self.assertEqual(ids(search_author(author_view, authors, 'Alice')), ('s1', 's3'))
             absent = NoScan(data, frozenset())
             self.assertEqual(search_keywords(absent, keywords, 'missing login'), ())
             self.assertEqual(search_author(absent, authors, 'Nobody'), ())
             self.assertEqual(absent.lookups, [])
+
+    def test_normal_candidate_order_no_kahn_or_store_scan(self):
+        commits, keywords, authors = fixtures()
+        class NormalView(Repository):
+            @property
+            def commits(self): return self.query_view
+            @property
+            def keyword_index(self): return keywords
+            @property
+            def author_index(self): return authors
+        for hidden_count in (0, 10000):
+            data = dict(commits)
+            data.update({f'hidden{i}': Commit(f'hidden{i}', 'other', 'Other', T, (), 5+i)
+                         for i in range(hidden_count)})
+            repo = NormalView(); repo.init('A')
+            with patch('algorithms.topological_order', side_effect=AssertionError('Kahn')):
+                for line, allowed, expected in [
+                    ('SEARCH "payment login"', ('s2', 's3'), ('s2', 's3')),
+                    ('SEARCH --author=Alice', ('s1', 's3'), ('s1', 's3')),
+                    ('SEARCH missing', (), ()), ('SEARCH --author=Nobody', (), ())]:
+                    repo.query_view = NoScan(data, frozenset(allowed))
+                    self.assertEqual(ids(execute_command(repo, parse_command(line)).commits), expected)
+                    self.assertEqual(set(repo.query_view.lookups), set(allowed))
+                    # Each candidate is read once; hidden-store size is irrelevant.
+                    self.assertLessEqual(len(repo.query_view.lookups), len(allowed))
+            direct = NoScan(data, frozenset(('s2', 's3')))
+            self.assertEqual(ids(search_keywords(direct, keywords, 'payment',
+                                                order=creation_order)), ('s2', 's3'))
+            self.assertLessEqual(len(direct.lookups), 2)
+
+    def test_generic_search_keeps_inverse_equal_and_variable_hash_order(self):
+        nodes = [Commit('long-parent', 'x', 'A', T, (), 9),
+                 Commit('a!', 'x', 'A', T, ('long-parent',), 1),
+                 Commit('a', 'x', 'A', T, (), 1),
+                 Commit('a->x', 'x', 'A', T, ('a!',), 2)]
+        graph = MappingProxyType({node.hash: node for node in reversed(nodes)})
+        posting = frozenset(graph)
+        expected = ('a', 'long-parent', 'a!', 'a->x')
+        self.assertEqual(ids(search_keywords(graph, {'x': posting}, 'x')), expected)
+        self.assertEqual(ids(search_author(graph, {'A': posting}, 'A')), expected)
+        fake = SimpleNamespace(commits=graph, keyword_index={'x': posting},
+                               author_index={'A': posting}, _require_init=lambda: None)
+        for line in ('LOG', 'SEARCH x', 'SEARCH --author=A'):
+            self.assertEqual(ids(execute_command(fake, parse_command(line)).commits), expected)
 
     def test_unicode_lower_is_not_casefold_or_normalization(self):
         r = Repository(clock=lambda: datetime(2026, 10, 6, tzinfo=timezone.utc))

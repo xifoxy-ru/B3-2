@@ -151,21 +151,23 @@ mini-git> ␠
 
 ## 탐색·역색인·정렬의 동작과 비용
 
-아래 비용은 일관된 DAG와 평균 hash lookup, 기본 cell/참조 연산을 기준으로 한다. 문자열 hash/비교·key 호출·메시지 처리와 출력 문자 수 비용은 별도로 포함해야 한다. `N,E`는 전체 노드/부모 edge 수, `A,E_A`는 도달 조상/edge, `C,R`은 검색 후보 수와 그 후보에서 검사한 **모든** parent 참조 수, `L`은 완성 경로 문자열의 최대 문자 수다.
+아래 비용은 일관된 DAG와 평균 hash lookup, 기본 cell/참조 연산을 기준으로 한다. 문자열 hash/비교·key 호출·메시지 처리와 출력 문자 수 비용은 별도로 포함해야 한다. `N,E`는 전체 노드/부모 edge 수, `A,E_A`는 도달 조상/edge, `C,R`은 검색 후보 수와 범용 helper에서 검사한 **모든** 후보 parent 참조 수, `L`은 완성 경로 문자열의 최대 문자 수다.
 
 | 기능 | 핵심 알고리즘과 비용 |
 |---|---|
-| 기본 LOG | Kahn 방식으로 indegree0 중 최소 생성 sequence를 heap에서 고른다. 모든 부모가 자식보다 먼저; `O(N+E+N log N)` 시간, `O(N+E)` 임시 공간. 합성 같은 sequence에서는 hash 비교도 필요하다. |
-| ANCESTORS | parent 방향 도달 집합을 모아 자신 제외·중복 제거 후 그 유도 DAG에 같은 순서를 적용한다. `O(A+E_A+A log A)` 시간, `O(A+E_A)` 공간. |
+| 기본 LOG | 정상 Repository의 삽입 순서로 반환한다. 생성 sequence는 유일하게 증가하고 부모는 자식보다 먼저 공개되므로 기존 Kahn 순서와 같다. `O(N)` 시간과 결과 공간. |
+| ANCESTORS | 모든 parent 방향 도달 집합을 모아 자신 제외·중복 제거 후 정상 Repository에서는 직접 merge sort로 sequence 순서를 구한다. `O(A+E_A+A log A)` 시간, `O(A+E_A)` 임시 공간(도달 집합·pending parent 참조·정렬 배열). |
 | PATH | 부모 edge를 무방향 adjacency로 만들고 BFS 거리, 거리가 줄어드는 edge의 최소 **전체 suffix 문자열**을 계산한다. 그래프/BFS `O(N+E)` + suffix 구성/비교 최악 `O(E×L)` 시간; 그래프와 suffix 저장 `O(N+E+N×L)` 공간. 모든 경로를 열거하지 않는다. |
-| SEARCH | query split/lower/dedup·문자열 hash + 가장 작은 posting 복사/교집합 + 후보 lookup/parent 검사/유도 DAG 순서 `O(C+R+C log C)`. 공간은 복사한 posting과 후보 유도 그래프. 전체 commits를 iterate/items/values로 훑어 여과하지 않는다. 없는 posting은 즉시 empty다. |
-| author SEARCH | 원형 author hash/정확 posting 조회 + 위 후보 그래프 비용. 대소문자 normalization이나 전체 저장소 scan이 없다. |
+| SEARCH | query split/lower/dedup·문자열 hash + 가장 작은 posting 복사/교집합 + 정상 Repository의 후보 lookup/sequence merge sort `O(C+C log C)`. 공간은 복사한 posting과 `O(C)` 정렬 결과/임시 배열. 전체 commits의 iterate/items/values/len이나 비후보 lookup 없이 동작한다. 없는 posting은 즉시 empty다. |
+| author SEARCH | 원형 author hash/정확 posting 조회 + 위 후보 정렬 비용. 대소문자 normalization이나 전체 저장소 scan이 없다. |
 | 옵션 LOG | 전체 N개를 복사하고 직접 merge sort로 `(timestamp, sequence)` 또는 `(author, sequence)` 오름차순 정렬한다. 선택키 우선이므로 부모보다 자식이 먼저일 수도 있다. |
 | DIFF | 입력 읽기/decoding + `(m+1)(n+1)` cells와 줄 equality 계산 + `O(m+n)` rows 생성. 줄 equality에는 문자열 길이 비용이 추가된다. full table + 입력/출력 문자 저장이 필요하며 한쪽 empty여도 배열·출력 비용이 있다. |
 
 PATH의 동률은 최소 edge 수 경로의 **완성 `H1->H2->...` 문자열** 사전순이다. 이웃 hash만 정렬하면 충분하지 않다. 합성 예에서 `a`는 `a!`보다 먼저지만 `s->a!->t`는 `s->a->t`보다 작다(`!`가 separator `-`보다 작음). 구현은 거리 감소 edge별 전체 suffix를 비교해 가변 길이/common-prefix ID에서도 올바른 결과를 고른다.
 
-SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 결과 순서도 후보 ID로만 노드를 읽고 후보 parent membership을 검사하는 **유도 그래프**에서 구한다. 후보 외 부모는 그 유도 그래프의 edge가 아니다. 많은 비후보가 있다고 모든 저장소를 scan하지 않지만 posting 교집합과 후보 graph 비용까지 있어 검색 전체가 상수 시간은 아니다. 출력 Q 렌더링과 총 문자 수도 별도다.
+SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 정상 Repository는 후보 ID만 읽고 자체 안정 merge sort로 sequence를 정렬한다. 부모 조회나 전체 저장소 검사는 필요하지 않으며 모든 유도 부분집합에서도 기존 Kahn 순서와 같다. 비후보 수가 늘어도 후보 조회 수는 늘지 않지만 posting 교집합과 후보 정렬 비용이 있으므로 검색 전체가 상수 시간은 아니다. 출력 Q 렌더링과 총 문자 수도 별도다.
+
+이 빠른 경로는 `Repository` 명령 실행에 명시적으로 적용한다. 범용 `topological_order`와 `search_keywords`/`search_author`/`ancestors`의 기본 동작은 기존 Kahn 유도 DAG 순서를 유지한다. 합성 그래프의 역전된 sequence, 같은 sequence와 가변 길이 hash에서도 부모 우선과 available `(sequence, hash)` 동률 처리가 보존된다. 범용 전체 순서는 `O(N+E+N log N)` 시간·`O(N+E)` 공간, 후보 순서는 `O(C+R+C log C)` 시간·`O(C+R)` 공간이다. 정상 상태를 아는 호출자는 선택적 `order=creation_order`를 넘길 수 있으며 이 함수는 임의 그래프의 불변식을 검사하지 않는다.
 
 ### 안정 정렬
 
@@ -188,7 +190,7 @@ hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상�
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 74개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 77개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 

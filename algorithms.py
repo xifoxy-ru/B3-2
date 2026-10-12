@@ -73,6 +73,19 @@ def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list
     return [value for _, value in merge_range(decorated)]
 
 
+def creation_order(commits: Mapping[str, Commit],
+                   candidates: Sequence[str] | frozenset[str]) -> tuple[Commit, ...]:
+    """Order only selected normal Repository nodes by increasing creation sequence.
+
+    Repository publishes parents before children with unique increasing sequences,
+    so this equals Kahn order on every induced subset. Generic DAG callers must
+    keep topological_order: arbitrary/equal sequences need not have this property.
+    O(C + C log C) time and O(C) temporary space; no parent/store scan.
+    """
+    return tuple(merge_sort([commits[node] for node in candidates],
+                            key=lambda node: node.sequence))
+
+
 def insertion_sort(values: Sequence, *, key: Callable = lambda value: value) -> list:
     """Stable ascending copy with O(1) state beyond the O(n) returned copy.
 
@@ -94,11 +107,13 @@ def insertion_sort(values: Sequence, *, key: Callable = lambda value: value) -> 
 
 def search_keywords(commits: Mapping[str, Commit],
                     keyword_index: Mapping[str, frozenset[str]],
-                    query: str) -> tuple[Commit, ...]:
+                    query: str, *, order: Callable | None = None) -> tuple[Commit, ...]:
     """AND whole split/lower/dedup tokens and order their induced DAG.
 
     Missing postings return immediately. Intersect smallest posting first,
     then only candidate lookups/parents are visited; never scan commits.
+    Optional order selects the normal Repository creation-order path; the
+    default retains generic induced-DAG ordering.
     Cost includes query text/hash work, posting intersection and candidate
     graph O(C + parent references + C log C), not constant-time search.
     """
@@ -115,14 +130,15 @@ def search_keywords(commits: Mapping[str, Commit],
         candidates.intersection_update(posting)
         if not candidates:
             return ()
-    return topological_order(commits, frozenset(candidates))
+    return (topological_order if order is None else order)(commits, frozenset(candidates))
 
 
 def search_author(commits: Mapping[str, Commit],
                   author_index: Mapping[str, frozenset[str]],
-                  author: str) -> tuple[Commit, ...]:
+                  author: str, *, order: Callable | None = None) -> tuple[Commit, ...]:
     """Exact original author posting lookup plus candidate induced-DAG order.
 
+    Optional order selects normal creation order; default is generic Kahn.
     No lower/casefold/normalization or whole-store scan. O(author hash cost
     + C + candidate parent references + C log C) time, candidate graph space.
     """
@@ -130,7 +146,7 @@ def search_author(commits: Mapping[str, Commit],
     candidates = author_index.get(author, frozenset())
     if not candidates:
         return ()
-    return topological_order(commits, candidates)
+    return (topological_order if order is None else order)(commits, candidates)
 
 
 def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
@@ -139,10 +155,12 @@ def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
         raise ModelError('Unknown commit: ' + quote(node))
 
 
-def ancestors(commits: Mapping[str, Commit], node: str) -> tuple[Commit, ...]:
+def ancestors(commits: Mapping[str, Commit], node: str, *,
+              order: Callable | None = None) -> tuple[Commit, ...]:
     """Collect parent reachability, excluding self; order its induced graph.
 
-    Traversal O(A + E_A), plus topological ordering; no repository mutation.
+    Traversal O(A + E_A), plus selected ordering; no repository mutation.
+    Generic Kahn is the default; normal Repository may supply creation_order.
     """
     _known_commit(commits, node)
     reached = set()
@@ -153,7 +171,7 @@ def ancestors(commits: Mapping[str, Commit], node: str) -> tuple[Commit, ...]:
             reached.add(parent)
             pending.extend(commits[parent].parents)
     reached.discard(node)
-    return topological_order(commits, reached)
+    return (topological_order if order is None else order)(commits, reached)
 
 
 def shortest_path(commits: Mapping[str, Commit], first: str,
