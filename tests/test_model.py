@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from repository import Commit, MAX_SEQUENCE, ModelError, Repository
+from repository import Commit, MAX_SEQUENCE, ModelError, Repository, _readonly, _seal_owned
 
 T = datetime(2026, 10, 6, 1, 2, 3, 456, timezone.utc)
 TS = '2026-10-06T01:02:03.000456Z'
@@ -17,7 +17,11 @@ H1, H2, H3, H4 = ('c0000000000000001', 'c0000000000000002',
 
 def full(repo):
     """Detach every observable field for rejection comparisons and explicit oracles."""
-    s = repo.snapshot()
+    return snapshot_values(repo.snapshot())
+
+
+def snapshot_values(s):
+    """Detach all fields of a retained snapshot, including nested node metadata."""
     return (s.user, s.head, dict(s.branches),
             {key: (c.hash, c.message, c.author, c.timestamp, c.parents, c.sequence)
              for key, c in s.commits.items()}, dict(s.parents), dict(s.children),
@@ -154,6 +158,62 @@ class ModelTests(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             r.commits[H1].author = 'Bob'
         self.assertEqual(full(r), before)
+
+    def test_readonly_detaches_external_mapping(self):
+        supplied = {'tip': H1, 'posting': frozenset({H1})}
+        sealed = _readonly(supplied)
+        supplied['tip'] = H2
+        supplied['posting'] = frozenset({H2})
+        supplied.clear()
+        self.assertEqual(dict(sealed), {'tip': H1, 'posting': frozenset({H1})})
+        with self.assertRaises(TypeError):
+            sealed['tip'] = H3
+
+    def test_retained_complete_snapshots_survive_all_transitions(self):
+        r = self.repo()
+        retained = []
+        operations = (lambda: r.commit('seed token'), lambda: r.branch('feature'),
+                      lambda: r.commit('main token'), lambda: r.switch('feature'),
+                      lambda: r.commit('feature token'), lambda: r.merge('main'),
+                      lambda: r.branch('merged'), lambda: r.switch('main'),
+                      lambda: r.commit('later token'))
+        for operation in operations:
+            retained.append((r.snapshot(), full(r)))
+            operation()
+            for snapshot, expected in retained:
+                self.assertEqual(snapshot_values(snapshot), expected)
+
+    def test_partial_sealing_failure_preserves_commit_and_merge_state(self):
+        for merging in (False, True):
+            with self.subTest(merging=merging):
+                r = self.repo()
+                r.commit('seed')
+                r.branch('other')
+                r.commit('main')
+                r.switch('other')
+                r.commit('other')
+                r.switch('main')
+                before, expected = r.snapshot(), full(r)
+                operation = (lambda: r.merge('other')) if merging else (lambda: r.commit('new token'))
+
+                def fail_on_graph(values):
+                    # A nonempty set of children identifies a graph map after
+                    # other mappings have sealed; no helper call-count oracle.
+                    if any(isinstance(value, frozenset) and value for value in values.values()):
+                        raise RuntimeError('sealing broke')
+                    return _seal_owned(values)
+
+                with patch('repository._seal_owned', side_effect=fail_on_graph):
+                    with self.assertRaisesRegex(RuntimeError, 'sealing broke'):
+                        operation()
+                self.assertIs(r.snapshot(), before)
+                self.assertEqual(full(r), expected)
+                self.assertEqual(snapshot_values(before), expected)
+                node = operation()
+                self.assertEqual((node.hash, node.sequence, r.next_sequence), (H4, 4, 5))
+                self.assertEqual(node.parents, (H2, H3) if merging else (H2,))
+                self.assertEqual(snapshot_values(before), expected)
+                self.assertEqual(r.commit('next').sequence, 5)
 
     def test_exact_author_postings_and_token_punctuation(self):
         for author in ('Alice', 'alice', ' Alice ', '한 글'):

@@ -73,8 +73,17 @@ class RepositorySnapshot:
 
 
 def _readonly(values: dict) -> Mapping:
-    """Detach and seal a newly constructed mapping before publication."""
+    """Defensively detach caller-owned mappings before read-only publication."""
     return MappingProxyType(dict(values))
+
+
+def _seal_owned(values: dict) -> Mapping:
+    """Seal an exclusively owned dict without copying; private publication only.
+
+    The caller must finish all mutations first, retain no escaping mutable
+    alias, and store only immutable values. Never use for caller-owned inputs.
+    """
+    return MappingProxyType(values)
 
 
 def _utc_now() -> datetime:
@@ -253,9 +262,13 @@ class Repository:
         for token in message_tokens(message):
             keywords[token] = keywords.get(token, frozenset()) | {node.hash}
         authors[state.user] = authors.get(state.user, frozenset()) | {node.hash}
-        staged = RepositorySnapshot(state.user, state.head, _readonly(branches),
-                                    _readonly(commits), _readonly(parent_map),
-                                    _readonly(children), _readonly(keywords),
-                                    _readonly(authors), sequence + 1)
+        # These six dicts are fresh local copies with no escaping mutable
+        # aliases. Values are frozen Commit objects, tuples, frozensets or tip
+        # strings/None. All mutations are complete; sealing and constructing
+        # the whole snapshot must succeed before the single publication below.
+        staged = RepositorySnapshot(state.user, state.head, _seal_owned(branches),
+                                    _seal_owned(commits), _seal_owned(parent_map),
+                                    _seal_owned(children), _seal_owned(keywords),
+                                    _seal_owned(authors), sequence + 1)
         self._state = staged
         return node

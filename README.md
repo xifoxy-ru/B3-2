@@ -180,7 +180,7 @@ SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 정상 R
 
 ### 상태 생성 비용
 
-hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits/parents/children mappings, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 이번 부모의 child set, 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. 기존 불변 노드와 바뀌지 않은 postings는 공유한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
+hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits/parents/children mappings, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 이번 부모의 child set, 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. COMMIT/MERGE는 새로 만든 여섯 private dict의 변경을 모두 끝낸 뒤 소유권 seal로 감싸므로 공개 시 mapping을 다시 복사하지 않는다. 외부 입력을 받는 defensive helper는 복사를 유지하며 기존 불변 노드와 바뀌지 않은 postings는 공유한다. 모든 seal과 snapshot 생성이 성공한 뒤 상태를 한 번 공개하므로 중간 실패는 기존 snapshot과 다음 ID를 보존한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
 
 ## 테스트와 측정
 
@@ -190,7 +190,7 @@ hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상�
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 77개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 80개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 
