@@ -9,7 +9,8 @@ import sys
 import tempfile
 import unittest
 
-from main import ModelError, Repository, execute_command, parse_command, run_repl
+from repository import ModelError, Repository
+from cli import execute_command, parse_command, run_repl
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT = 'mini-git> '

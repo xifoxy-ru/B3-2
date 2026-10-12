@@ -7,8 +7,8 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from main import (Command, CommandResult, ModelError, Repository, execute_command,
-                  format_result, parse_command, run_repl)
+from cli import Command, CommandResult, execute_command, format_result, parse_command, run_repl
+from repository import ModelError, Repository
 
 H1, H2, H3 = ('c0000000000000001', 'c0000000000000002', 'c0000000000000003')
 T = datetime(2026, 10, 6, tzinfo=timezone.utc)
@@ -264,11 +264,11 @@ class CLI(unittest.TestCase):
             out, err = Flushed(), io.StringIO()
             self.assertEqual(run_repl(stdin=Broken(failure), stdout=out, stderr=err), code)
             self.assertEqual((out.getvalue(), err.getvalue()), (P, text))
-        for target in ('main.format_result', 'main.execute_command'):
+        for target in ('cli.format_result', 'cli.execute_command'):
             with patch(target, side_effect=RuntimeError('secret')):
                 code, out, err = self.session('EXIT\n')
             self.assertEqual((code, out.getvalue(), err), (1, P, 'Internal error\n'))
-        with patch('main.format_result', side_effect=ModelError('formatter defect')):
+        with patch('cli.format_result', side_effect=ModelError('formatter defect')):
             code, out, err = self.session('EXIT\n')
         self.assertEqual((code, out.getvalue(), err), (1, P, 'Internal error\n'))
         class OutputFault(Flushed):
@@ -304,8 +304,8 @@ class Guard:
 old = sys.stdin, sys.stdout, sys.stderr
 sys.stdin = sys.stdout = sys.stderr = Guard()
 builtins.input = lambda *a: (_ for _ in ()).throw(AssertionError('input touched'))
-import main
-assert not any(isinstance(v, main.Repository) for v in vars(main).values())
+import main, cli, algorithms, repository
+assert not any(isinstance(v, repository.Repository) for module in (main, cli, algorithms, repository) for v in vars(module).values())
 sys.stdin, sys.stdout, sys.stderr = old
 '''
         proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True)

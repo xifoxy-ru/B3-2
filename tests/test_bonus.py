@@ -14,8 +14,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from main import (DiffResult, MAX_SEQUENCE, ModelError, Repository, execute_command,
-                  format_result, line_diff, parse_command, read_text_lines, run_repl)
+from cli import DiffResult, execute_command, format_result, parse_command, read_text_lines, run_repl
+from repository import MAX_SEQUENCE, ModelError, Repository
+from algorithms import line_diff
 
 NOW = datetime(2026,10,6,tzinfo=timezone.utc)
 
@@ -143,7 +144,7 @@ class Diff(unittest.TestCase):
                 with self.assertRaises(ModelError) as caught:read_text_lines(name)
                 self.assertEqual(str(caught.exception),msg+': '+json.dumps(name))
             p.write_text('a')
-            with patch('main.os.access',return_value=False):
+            with patch('cli.os.access',return_value=False):
                 with self.assertRaisesRegex(ModelError,'Permission denied'):read_text_lines(str(p))
             for error,msg in [(FileNotFoundError(),'File not found'),(NotADirectoryError(),'File not found'),
                               (IsADirectoryError(),'Not a file'),(PermissionError(),'Permission denied'),
@@ -180,7 +181,7 @@ class Benchmark(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('benchmark_sort',path);cls.b=importlib.util.module_from_spec(spec);spec.loader.exec_module(cls.b)
 
     def test_protocol_order_fresh_copies_timing_and_medians(self):
-        from main import merge_sort,insertion_sort
+        from algorithms import merge_sort, insertion_sort
         calls=[];timings=iter(range(10000))
         def wrap(name,algorithm):
             def run(values,**kwargs):
@@ -199,7 +200,7 @@ class Benchmark(unittest.TestCase):
                 self.assertTrue(entry['warmup_correctness']['pass'])
 
     def test_invalid_algorithm_invalidates_entire_dataset(self):
-        from main import merge_sort
+        from algorithms import merge_sort
         def broken(values,**kwargs):return list(reversed(values))
         report=self.b.run_benchmark(sizes=(3,),algorithms={'merge':merge_sort,'insertion':broken})
         self.assertFalse(report['valid'])

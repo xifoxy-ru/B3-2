@@ -10,9 +10,9 @@ import json
 import subprocess
 import sys
 import unittest
-from main import (Commit, GraphResult, ModelError, Repository, execute_command,
-                  format_result, insertion_sort, merge_sort, parse_command,
-                  run_repl, search_author, search_keywords)
+from repository import Commit, ModelError, Repository
+from cli import GraphResult, execute_command, format_result, parse_command, run_repl
+from algorithms import insertion_sort, merge_sort, search_author, search_keywords
 
 T = '2026-10-06T00:00:00.000000Z'
 

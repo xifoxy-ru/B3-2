@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from main import Commit, MAX_SEQUENCE, ModelError, Repository
+from repository import Commit, MAX_SEQUENCE, ModelError, Repository
 
 T = datetime(2026, 10, 6, 1, 2, 3, 456, timezone.utc)
 TS = '2026-10-06T01:02:03.000456Z'
@@ -226,7 +226,7 @@ class ModelTests(unittest.TestCase):
     def test_staging_failure_keeps_all_state_and_identifier(self):
         r = self.repo()
         r.commit('seed')
-        with patch('main.message_tokens', side_effect=RuntimeError('staging broke')):
+        with patch('repository.message_tokens', side_effect=RuntimeError('staging broke')):
             self.reject(r, 'staging broke', r.commit, 'unpublished', exception=RuntimeError)
         self.assertEqual(r.commit('published').hash, H2)
         self.assertNotIn('unpublished', r.keyword_index)
@@ -247,8 +247,8 @@ class ModelTests(unittest.TestCase):
 class Guard:
     def __getattr__(self, name): raise AssertionError("stdin accessed")
 sys.stdin = Guard()
-import main
-assert not any(isinstance(value, main.Repository) for value in vars(main).values())
+import main, cli, algorithms, repository
+assert not any(isinstance(value, repository.Repository) for module in (main, cli, algorithms, repository) for value in vars(module).values())
 '''
         result = subprocess.run([sys.executable, '-c', program], capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
