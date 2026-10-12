@@ -51,7 +51,8 @@ class DiffResult:
             raise ModelError('Invalid args')
         rows = []
         for row in self.rows:
-            if not isinstance(row, (tuple, list)) or len(row) != 2 or row[0] not in ('  ', '- ', '+ ') or type(row[1]) is not str:
+            if (not isinstance(row, (tuple, list)) or len(row) != 2
+                    or row[0] not in ('  ', '- ', '+ ') or type(row[1]) is not str):
                 raise ModelError('Invalid args')
             rows.append(tuple(row))
         object.__setattr__(self, 'rows', tuple(rows))
@@ -61,7 +62,14 @@ _VERBS = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'LOG', 'PATH',
                     'ANCESTORS', 'SEARCH', 'MERGE', 'DIFF', 'EXIT', 'QUIT'))
 
 
-_ONE_ARG = frozenset(('INIT', 'BRANCH', 'SWITCH', 'COMMIT', 'ANCESTORS', 'MERGE'))
+_COMMAND_ARITIES = {
+    'INIT': 1, 'BRANCH': 1, 'SWITCH': 1, 'COMMIT': 1, 'ANCESTORS': 1,
+    'MERGE': 1, 'PATH': 2, 'DIFF': 2, 'EXIT': 0, 'QUIT': 0,
+}
+_RESULT_ARITIES = {
+    'INIT': (1,), 'BRANCH': (1,), 'SWITCH': (1,), 'COMMIT': (3,),
+    'EXIT': (0,), 'QUIT': (0,), 'MERGE': (0, 3),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +92,8 @@ class Command:
         for value in args:
             validate_text(value)
         valid = False
-        if self.verb in _ONE_ARG:
-            valid = len(args) == 1
-        elif self.verb in ('PATH', 'DIFF'):
-            valid = len(args) == 2
-        elif self.verb in ('EXIT', 'QUIT'):
-            valid = not args
+        if self.verb in _COMMAND_ARITIES:
+            valid = len(args) == _COMMAND_ARITIES[self.verb]
         elif self.verb == 'LOG':
             valid = not args or (len(args) == 1 and args[0] in
                                  ('--sort-by=date', '--sort-by=author'))
@@ -117,15 +121,11 @@ class CommandResult:
     values: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        counts = {'INIT': 1, 'BRANCH': 1, 'SWITCH': 1, 'COMMIT': 3,
-                  'EXIT': 0, 'QUIT': 0, 'MERGE': (0, 3)}
-        if type(self.verb) is not str or self.verb not in counts or not isinstance(
-            self.values, (tuple, list)
-        ):
+        if (type(self.verb) is not str or self.verb not in _RESULT_ARITIES
+                or not isinstance(self.values, (tuple, list))):
             raise ModelError('Invalid args')
         values = tuple(self.values)
-        allowed = counts[self.verb] if isinstance(counts[self.verb], tuple) else (counts[self.verb],)
-        if len(values) not in allowed:
+        if len(values) not in _RESULT_ARITIES[self.verb]:
             raise ModelError('Invalid args')
         for value in values:
             validate_text(value)
@@ -202,13 +202,17 @@ def execute_command(repo: Repository, command: Command) -> CommandResult | Graph
     if verb == 'MERGE':
         branch = repo.head
         node = repo.merge(args[0])
-        return CommandResult(verb, () if node is None else (node.hash, branch, node.message))
+        values = () if node is None else (node.hash, branch, node.message)
+        return CommandResult(verb, values)
     # Only the model's append-only state guarantees increasing parent sequences.
     # Generic helper/duck-typed graph fixtures retain Kahn ordering.
     order = creation_order if isinstance(repo, Repository) else None
     if verb == 'LOG':
         if args:
-            sort_key = (lambda node: (node.timestamp, node.sequence)) if args[0] == '--sort-by=date' else (lambda node: (node.author, node.sequence))
+            if args[0] == '--sort-by=date':
+                sort_key = lambda node: (node.timestamp, node.sequence)
+            else:
+                sort_key = lambda node: (node.author, node.sequence)
             return GraphResult(verb, merge_sort(tuple(repo.commits.values()), key=sort_key))
         return GraphResult(verb, tuple(repo.commits.values()) if order is not None
                            else topological_order(repo.commits))
@@ -241,7 +245,9 @@ def execute_command(repo: Repository, command: Command) -> CommandResult | Graph
 def format_result(result: CommandResult | GraphResult | DiffResult) -> str:
     """Render success data with exact ASCII JSON quoting and final LF per line."""
     if isinstance(result, DiffResult):
-        return ''.join(prefix + quote(line) + '\n' for prefix, line in result.rows) if result.rows else 'No differences\n'
+        if not result.rows:
+            return 'No differences\n'
+        return ''.join(prefix + quote(line) + '\n' for prefix, line in result.rows)
     if isinstance(result, GraphResult):
         if result.verb == 'PATH':
             return ('No path' if result.path is None else 'Path: ' + '->'.join(result.path)) + '\n'
