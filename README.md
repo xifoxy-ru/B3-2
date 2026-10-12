@@ -167,7 +167,7 @@ PATH의 동률은 최소 edge 수 경로의 **완성 `H1->H2->...` 문자열** �
 
 SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 정상 Repository는 후보 ID만 읽고 자체 안정 merge sort로 sequence를 정렬한다. 부모 조회나 전체 저장소 검사는 필요하지 않으며 모든 유도 부분집합에서도 기존 Kahn 순서와 같다. 비후보 수가 늘어도 후보 조회 수는 늘지 않지만 posting 교집합과 후보 정렬 비용이 있으므로 검색 전체가 상수 시간은 아니다. 출력 Q 렌더링과 총 문자 수도 별도다.
 
-이 빠른 경로는 `Repository` 명령 실행에 명시적으로 적용한다. 범용 `topological_order`와 `search_keywords`/`search_author`/`ancestors`의 기본 동작은 기존 Kahn 유도 DAG 순서를 유지한다. 합성 그래프의 역전된 sequence, 같은 sequence와 가변 길이 hash에서도 부모 우선과 available `(sequence, hash)` 동률 처리가 보존된다. 범용 전체 순서는 `O(N+E+N log N)` 시간·`O(N+E)` 공간, 후보 순서는 `O(C+R+C log C)` 시간·`O(C+R)` 공간이다. 정상 상태를 아는 호출자는 선택적 `order=creation_order`를 넘길 수 있으며 이 함수는 임의 그래프의 불변식을 검사하지 않는다.
+이 빠른 경로는 `Repository` 명령 실행에 명시적으로 적용한다. 범용 `topological_order`와 `search_keywords`/`search_author`/`ancestors`의 기본 동작은 기존 Kahn 유도 DAG 순서를 유지한다. 합성 그래프의 역전된 sequence, 같은 sequence와 가변 길이 hash에서도 부모 우선과 available `(sequence, hash)` 동률 처리가 보존된다. ready 노드의 최소 키 선택은 직접 구현한 private list 기반 binary min-heap의 push/pop으로 수행한다. 범용 전체 순서는 `O(N+E+N log N)` 시간·`O(N+E)` 공간, 후보 순서는 `O(C+R+C log C)` 시간·`O(C+R)` 공간이다. 정상 상태를 아는 호출자는 선택적 `order=creation_order`를 넘길 수 있으며 이 함수는 임의 그래프의 불변식을 검사하지 않는다.
 
 ### 안정 정렬
 
@@ -190,7 +190,7 @@ hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상�
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 80개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 82개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 

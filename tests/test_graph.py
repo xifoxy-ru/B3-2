@@ -1,7 +1,7 @@
 """P3 external immutable graph fixtures and direct graph query acceptance."""
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
-from itertools import combinations
+from itertools import combinations, permutations
 from types import MappingProxyType
 import io
 import unittest
@@ -34,6 +34,57 @@ def oracle(g, start, end):
     return min(paths, key=lambda p: (len(p), '->'.join(p))) if paths else None
 
 class Graph(unittest.TestCase):
+    def test_generic_ready_min_against_direct_parent_reference(self):
+        def reference(graph, candidates):
+            remaining = set(candidates)
+            emitted = set()
+            output = []
+            while remaining:
+                ready = [h for h in remaining
+                         if all(p not in candidates or p in emitted
+                                for p in graph[h].parents)]
+                if not ready:
+                    raise ValueError('Graph must be acyclic')
+                chosen = min(ready, key=lambda h: (graph[h].sequence, h))
+                output.append(graph[chosen])
+                remaining.remove(chosen)
+                emitted.add(chosen)
+            return tuple(output)
+
+        dynamic = view([('z', (), 9), ('a', ('z',), 1),
+                        ('a!', (), 4), ('aa', ('a',), 2), ('한', (), 4)])
+        for candidates in permutations(('a', 'aa', 'a!', '한')):
+            actual = topological_order(dynamic, candidates)
+            self.assertEqual(actual, reference(dynamic, set(candidates)))
+            self.assertTrue(all(c is dynamic[c.hash] for c in actual))
+        for seed in range(10):
+            rng = random.Random(seed)
+            hashes = tuple(f'n{i}' for i in range(80))
+            graph = view([(h, tuple(p for p in hashes[:i] if rng.randrange(20) == 0),
+                           rng.randrange(1, 12)) for i, h in enumerate(hashes)])
+            for candidates in (hashes, hashes[::-1], hashes[::2], ()):
+                self.assertEqual(topological_order(graph, candidates),
+                                 reference(graph, set(candidates)))
+            self.assertEqual(topological_order(graph), reference(graph, set(hashes)))
+        wide = view([(h, (), 1) for h in ('a', 'a!', 'aa', '한') +
+                     tuple(f'w{i}' for i in range(256))])
+        self.assertEqual(topological_order(wide), reference(wide, set(wide)))
+
+    def test_empty_cycles_induced_edges_and_missing_candidates(self):
+        self.assertEqual(topological_order(view([])), ())
+        graph = view([('x', ('y',), 1), ('y', ('x',), 2), ('ok', (), 3)])
+        for candidates in (None, ('x', 'y'), ('ok', 'x', 'y')):
+            with self.assertRaises(ValueError) as caught:
+                topological_order(graph, candidates)
+            self.assertEqual(str(caught.exception), 'Graph must be acyclic')
+        self.assertEqual(topological_order(graph, ('x',)), (graph['x'],))
+        self.assertEqual(topological_order(graph, ()), ())
+        with self.assertRaises(KeyError) as caught:
+            topological_order(graph, ('missing',))
+        self.assertEqual(caught.exception.args, ('missing',))
+        absent_parent = view([('child', ('outside',), 1)])
+        self.assertEqual(topological_order(absent_parent), (absent_parent['child'],))
+
     def test_roots_chain_branch_diamond_disconnected_same(self):
         g = view([('r', (), 1), ('a', ('r',), 2), ('b', ('r',), 3),
                   ('d', ('a', 'b'), 4), ('isolated', (), 5)])

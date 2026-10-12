@@ -1,15 +1,47 @@
 """Pure graph, indexed search, stable sorting and logical-line diff algorithms."""
 from collections import deque
-import heapq
 from typing import Callable, Mapping, Sequence
 
 from repository import Commit, ModelError, message_tokens, quote, validate_text
+
+
+def _heap_push(heap: list[tuple[int, str]], entry: tuple[int, str]) -> None:
+    """Insert one ready key into the private binary min-heap."""
+    heap.append(entry)
+    index = len(heap) - 1
+    while index:
+        parent = (index - 1) // 2
+        if not entry < heap[parent]:
+            break
+        heap[index] = heap[parent]
+        index = parent
+    heap[index] = entry
+
+
+def _heap_pop(heap: list[tuple[int, str]]) -> tuple[int, str]:
+    """Remove the minimum ready key; callers supply a nonempty heap."""
+    minimum = heap[0]
+    last = heap.pop()
+    if heap:
+        index = 0
+        while 2 * index + 1 < len(heap):
+            child = 2 * index + 1
+            right = child + 1
+            if right < len(heap) and heap[right] < heap[child]:
+                child = right
+            if not heap[child] < last:
+                break
+            heap[index] = heap[child]
+            index = child
+        heap[index] = last
+    return minimum
+
 
 def topological_order(commits: Mapping[str, Commit],
                       candidates: Sequence[str] | frozenset[str] | None = None) -> tuple[Commit, ...]:
     """Kahn order on the induced view, selecting the lowest available sequence.
 
-    Heap entries use hash only as a deterministic tie for synthetic equal
+    Private binary min-heap entries use hash as a deterministic tie for equal
     sequences. Candidate mode accesses only candidate nodes and their parents.
     Cost O(V + E + V log V), with additional hash comparison costs on ties;
     O(V + E) temporary space. Inputs are consistent immutable DAG views.
@@ -26,15 +58,15 @@ def topological_order(commits: Mapping[str, Commit],
                 children[parent].append(node)
         indegree[node] = count
         if count == 0:
-            heapq.heappush(available, (commits[node].sequence, node))
+            _heap_push(available, (commits[node].sequence, node))
     output = []
     while available:
-        _, node = heapq.heappop(available)
+        _, node = _heap_pop(available)
         output.append(commits[node])
         for child in children[node]:
             indegree[child] -= 1
             if indegree[child] == 0:
-                heapq.heappush(available, (commits[child].sequence, child))
+                _heap_push(available, (commits[child].sequence, child))
     if len(output) != len(included):
         raise ValueError('Graph must be acyclic')
     return tuple(output)
