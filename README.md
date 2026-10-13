@@ -15,11 +15,12 @@ python3 main.py
 - `main.py`: 실행 진입점.
 - `repository.py`: 불변 `Commit`, `RepositorySnapshot`, 원자적 상태를 소유하는 `Repository`와 모델 검증 helper.
 - `algorithms.py`: 파일 I/O 없는 그래프·검색·정렬·논리 줄 비교 함수.
-- `cli.py`: 파서·명령 실행기·결과형·포매터·파일 읽기·REPL.
+- `cli_protocol.py`: 고정 명령 규칙표·파서·불변 결과형·포매터.
+- `cli.py`: 명령 실행기·파일 읽기·REPL과 기존 프로토콜 API의 명시적 재export.
 - `tests/`: 모델, 입력/출력, 그래프, 검색/정렬, 병합/파일 비교와 여러 기능을 잇는 통합 테스트.
 - `tooling/benchmark_sort.py`: 두 정렬의 재현 가능한 입력·측정·정확성 검사를 담당한다.
 
-`main`, `repository`, `algorithms`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli import parse_command, run_repl`을 사용한다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr와 종료 코드를 맡는다.
+`main`, `repository`, `algorithms`, `cli_protocol`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli import parse_command, run_repl`을 사용한다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr와 종료 코드를 맡는다.
 
 ## 커밋, 브랜치와 실패 원자성
 
