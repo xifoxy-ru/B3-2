@@ -182,6 +182,21 @@ SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 정상 R
 
 hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits/parents/children mappings, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 이번 부모의 child set, 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. COMMIT/MERGE는 새로 만든 여섯 private dict의 변경을 모두 끝낸 뒤 소유권 seal로 감싸므로 공개 시 mapping을 다시 복사하지 않는다. 외부 입력을 받는 defensive helper는 복사를 유지하며 기존 불변 노드와 바뀌지 않은 postings는 공유한다. 모든 seal과 snapshot 생성이 성공한 뒤 상태를 한 번 공개하므로 중간 실패는 기존 snapshot과 다음 ID를 보존한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
 
+## 개발 도구
+
+실행은 표준 라이브러리만 사용한다. 개발 시 Python 3.10 이상에서 별도 가상환경에 고정된 Ruff를 설치한다.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+ruff check --no-cache .
+ruff format --check --no-cache .
+PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'
+```
+
+변경 후 `ruff check --fix --no-cache .`로 안전한 lint 수정과 import 정렬을 적용하고 `ruff format --no-cache .`로 포맷한다. 이후 위 검사와 테스트를 다시 실행한다. 설정은 Python 3.10 문법, 88자 줄 길이와 Ruff 권장 E4/E7/E9/F 및 I 규칙을 사용한다. LOG 정렬키 lambda 두 곳만 callable metadata를 유지하기 위해 E731을 줄 단위로 예외 처리한다.
+
 ## 테스트와 측정
 
 프로젝트 root에서 전체 테스트를 실행한다.

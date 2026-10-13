@@ -1,4 +1,5 @@
 """Pure graph, indexed search, stable sorting and logical-line diff algorithms."""
+
 from collections import deque
 from typing import Callable, Mapping, Sequence
 
@@ -37,8 +38,10 @@ def _heap_pop(heap: list[tuple[int, str]]) -> tuple[int, str]:
     return minimum
 
 
-def topological_order(commits: Mapping[str, Commit],
-                      candidates: Sequence[str] | frozenset[str] | None = None) -> tuple[Commit, ...]:
+def topological_order(
+    commits: Mapping[str, Commit],
+    candidates: Sequence[str] | frozenset[str] | None = None,
+) -> tuple[Commit, ...]:
     """Kahn order on the induced view, selecting the lowest available sequence.
 
     Private binary min-heap entries use hash as a deterministic tie for equal
@@ -68,7 +71,7 @@ def topological_order(commits: Mapping[str, Commit],
             if indegree[child] == 0:
                 _heap_push(available, (commits[child].sequence, child))
     if len(output) != len(included):
-        raise ValueError('Graph must be acyclic')
+        raise ValueError("Graph must be acyclic")
     return tuple(output)
 
 
@@ -105,8 +108,9 @@ def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list
     return [value for _, value in merge_range(decorated)]
 
 
-def creation_order(commits: Mapping[str, Commit],
-                   candidates: Sequence[str] | frozenset[str]) -> tuple[Commit, ...]:
+def creation_order(
+    commits: Mapping[str, Commit], candidates: Sequence[str] | frozenset[str]
+) -> tuple[Commit, ...]:
     """Order only selected normal Repository nodes by increasing creation sequence.
 
     Repository publishes parents before children with unique increasing sequences,
@@ -114,8 +118,11 @@ def creation_order(commits: Mapping[str, Commit],
     keep topological_order: arbitrary/equal sequences need not have this property.
     O(C + C log C) time and O(C) temporary space; no parent/store scan.
     """
-    return tuple(merge_sort([commits[node] for node in candidates],
-                            key=lambda node: node.sequence))
+    return tuple(
+        merge_sort(
+            [commits[node] for node in candidates], key=lambda node: node.sequence
+        )
+    )
 
 
 def insertion_sort(values: Sequence, *, key: Callable = lambda value: value) -> list:
@@ -137,9 +144,13 @@ def insertion_sort(values: Sequence, *, key: Callable = lambda value: value) -> 
     return output
 
 
-def search_keywords(commits: Mapping[str, Commit],
-                    keyword_index: Mapping[str, frozenset[str]],
-                    query: str, *, order: Callable | None = None) -> tuple[Commit, ...]:
+def search_keywords(
+    commits: Mapping[str, Commit],
+    keyword_index: Mapping[str, frozenset[str]],
+    query: str,
+    *,
+    order: Callable | None = None,
+) -> tuple[Commit, ...]:
     """AND whole split/lower/dedup tokens and order their induced DAG.
 
     Missing postings return immediately. Intersect smallest posting first,
@@ -162,12 +173,18 @@ def search_keywords(commits: Mapping[str, Commit],
         candidates.intersection_update(posting)
         if not candidates:
             return ()
-    return (topological_order if order is None else order)(commits, frozenset(candidates))
+    return (topological_order if order is None else order)(
+        commits, frozenset(candidates)
+    )
 
 
-def search_author(commits: Mapping[str, Commit],
-                  author_index: Mapping[str, frozenset[str]],
-                  author: str, *, order: Callable | None = None) -> tuple[Commit, ...]:
+def search_author(
+    commits: Mapping[str, Commit],
+    author_index: Mapping[str, frozenset[str]],
+    author: str,
+    *,
+    order: Callable | None = None,
+) -> tuple[Commit, ...]:
     """Exact original author posting lookup plus candidate induced-DAG order.
 
     Optional order selects normal creation order; default is generic Kahn.
@@ -184,11 +201,12 @@ def search_author(commits: Mapping[str, Commit],
 def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
     validate_text(node)
     if node not in commits:
-        raise ModelError('Unknown commit: ' + quote(node))
+        raise ModelError("Unknown commit: " + quote(node))
 
 
-def ancestors(commits: Mapping[str, Commit], node: str, *,
-              order: Callable | None = None) -> tuple[Commit, ...]:
+def ancestors(
+    commits: Mapping[str, Commit], node: str, *, order: Callable | None = None
+) -> tuple[Commit, ...]:
     """Collect parent reachability, excluding self; order its induced graph.
 
     Traversal O(A + E_A), plus selected ordering; no repository mutation.
@@ -206,8 +224,9 @@ def ancestors(commits: Mapping[str, Commit], node: str, *,
     return (topological_order if order is None else order)(commits, reached)
 
 
-def shortest_path(commits: Mapping[str, Commit], first: str,
-                  second: str) -> tuple[str, ...] | None:
+def shortest_path(
+    commits: Mapping[str, Commit], first: str, second: str
+) -> tuple[str, ...] | None:
     """Undirected BFS, then minimum full suffix on decreasing-distance edges.
 
     Each node keeps one optimal suffix, not every path. A fixed prefix preserves
@@ -244,7 +263,7 @@ def shortest_path(commits: Mapping[str, Commit], first: str,
         best, next_node = None, None
         for neighbor in adjacency[node]:
             if distances[neighbor] == distances[node] - 1:
-                candidate = node + '->' + suffixes[neighbor]
+                candidate = node + "->" + suffixes[neighbor]
                 if best is None or candidate < best:
                     best, next_node = candidate, neighbor
         suffixes[node] = best
@@ -265,17 +284,24 @@ def line_diff(old: Sequence[str], new: Sequence[str]) -> tuple[tuple[str, str], 
     table = [[0] * (n + 1) for _ in range(m + 1)]
     for i in range(m - 1, -1, -1):
         for j in range(n - 1, -1, -1):
-            table[i][j] = (1 + table[i + 1][j + 1] if old[i] == new[j]
-                           else max(table[i + 1][j], table[i][j + 1]))
+            table[i][j] = (
+                1 + table[i + 1][j + 1]
+                if old[i] == new[j]
+                else max(table[i + 1][j], table[i][j + 1])
+            )
     rows = []
     i = j = 0
     while i < m and j < n:
         if old[i] == new[j]:
-            rows.append(('  ', old[i])); i += 1; j += 1
+            rows.append(("  ", old[i]))
+            i += 1
+            j += 1
         elif table[i + 1][j] >= table[i][j + 1]:
-            rows.append(('- ', old[i])); i += 1
+            rows.append(("- ", old[i]))
+            i += 1
         else:
-            rows.append(('+ ', new[j])); j += 1
-    rows.extend(('- ', old[k]) for k in range(i, m))
-    rows.extend(('+ ', new[k]) for k in range(j, n))
+            rows.append(("+ ", new[j]))
+            j += 1
+    rows.extend(("- ", old[k]) for k in range(i, m))
+    rows.extend(("+ ", new[k]) for k in range(j, n))
     return tuple(rows)

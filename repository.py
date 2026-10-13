@@ -1,10 +1,11 @@
 """Immutable metadata model and atomic repository state publication."""
+
+import json
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-import json
 from types import MappingProxyType
 from typing import Callable, Mapping, Sequence
-import unicodedata
 
 MAX_SEQUENCE = (1 << 64) - 1
 
@@ -15,10 +16,12 @@ class ModelError(ValueError):
 
 def validate_text(value: str) -> None:
     """Require a nonblank, control-free string without normalizing its contents."""
-    if type(value) is not str or not value.strip() or any(
-        unicodedata.category(char) == 'Cc' for char in value
+    if (
+        type(value) is not str
+        or not value.strip()
+        or any(unicodedata.category(char) == "Cc" for char in value)
     ):
-        raise ModelError('Invalid args')
+        raise ModelError("Invalid args")
 
 
 def quote(value: str) -> str:
@@ -46,15 +49,15 @@ class Commit:
         for value in (self.hash, self.message, self.author, self.timestamp):
             validate_text(value)
         if not isinstance(self.parents, (tuple, list)):
-            raise ModelError('Invalid args')
+            raise ModelError("Invalid args")
         parents = tuple(self.parents)
         for parent in parents:
             validate_text(parent)
         if len(set(parents)) != len(parents):
-            raise ModelError('Invalid args')
+            raise ModelError("Invalid args")
         if type(self.sequence) is not int or self.sequence < 1:
-            raise ModelError('Invalid args')
-        object.__setattr__(self, 'parents', parents)
+            raise ModelError("Invalid args")
+        object.__setattr__(self, "parents", parents)
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,11 +97,13 @@ def _utc_now() -> datetime:
 def _timestamp(clock_value: datetime) -> str:
     """Normalize an aware clock result to exact UTC with six fractional digits."""
     if not isinstance(clock_value, datetime) or clock_value.utcoffset() is None:
-        raise ValueError('Clock must return a timezone-aware datetime')
+        raise ValueError("Clock must return a timezone-aware datetime")
     value = clock_value.astimezone(timezone.utc)
-    return (f'{value.year:04d}-{value.month:02d}-{value.day:02d}T'
-            f'{value.hour:02d}:{value.minute:02d}:{value.second:02d}.'
-            f'{value.microsecond:06d}Z')
+    return (
+        f"{value.year:04d}-{value.month:02d}-{value.day:02d}T"
+        f"{value.hour:02d}:{value.minute:02d}:{value.second:02d}."
+        f"{value.microsecond:06d}Z"
+    )
 
 
 class Repository:
@@ -110,15 +115,20 @@ class Repository:
     Clock/start injection is a constructor dependency, never a CLI option.
     """
 
-    def __init__(self, *, allocator_start: int = 1,
-                 clock: Callable[[], datetime] | None = None) -> None:
-        if type(allocator_start) is not int or not 1 <= allocator_start <= MAX_SEQUENCE + 1:
-            raise ModelError('Invalid args')
+    def __init__(
+        self, *, allocator_start: int = 1, clock: Callable[[], datetime] | None = None
+    ) -> None:
+        if (
+            type(allocator_start) is not int
+            or not 1 <= allocator_start <= MAX_SEQUENCE + 1
+        ):
+            raise ModelError("Invalid args")
         if clock is not None and not callable(clock):
-            raise ModelError('Invalid args')
+            raise ModelError("Invalid args")
         self._clock = _utc_now if clock is None else clock
-        self._state = RepositorySnapshot(None, None, *(_readonly({}) for _ in range(6)),
-                                         allocator_start)
+        self._state = RepositorySnapshot(
+            None, None, *(_readonly({}) for _ in range(6)), allocator_start
+        )
 
     def snapshot(self) -> RepositorySnapshot:
         """Return an immutable snapshot that stays stable across future transitions."""
@@ -162,15 +172,16 @@ class Repository:
 
     def _require_init(self) -> None:
         if self._state.user is None:
-            raise ModelError('Repository not initialized')
+            raise ModelError("Repository not initialized")
 
     def init(self, user: str) -> None:
         """Create unborn main and set the one session user after value validation."""
         validate_text(user)
         if self._state.user is not None:
-            raise ModelError('Repository already initialized')
-        self._state = replace(self._state, user=user, head='main',
-                              branches=_readonly({'main': None}))
+            raise ModelError("Repository already initialized")
+        self._state = replace(
+            self._state, user=user, head="main", branches=_readonly({"main": None})
+        )
 
     def branch(self, name: str) -> None:
         """Copy the current tip; duplicate-name rejection precedes unborn rejection."""
@@ -178,10 +189,10 @@ class Repository:
         self._require_init()
         state = self._state
         if name in state.branches:
-            raise ModelError('Branch already exists: ' + quote(name))
+            raise ModelError("Branch already exists: " + quote(name))
         tip = state.branches[state.head]
         if tip is None:
-            raise ModelError('No commits yet')
+            raise ModelError("No commits yet")
         branches = dict(state.branches)
         branches[name] = tip
         self._state = replace(state, branches=_readonly(branches))
@@ -191,7 +202,7 @@ class Repository:
         validate_text(name)
         self._require_init()
         if name not in self._state.branches:
-            raise ModelError('Unknown branch: ' + quote(name))
+            raise ModelError("Unknown branch: " + quote(name))
         if name != self._state.head:
             self._state = replace(self._state, head=name)
 
@@ -213,14 +224,14 @@ class Repository:
         self._require_init()
         state = self._state
         if target not in state.branches:
-            raise ModelError('Unknown branch: ' + quote(target))
+            raise ModelError("Unknown branch: " + quote(target))
         current_tip = state.branches[state.head]
         target_tip = state.branches[target]
         if current_tip is None or target_tip is None:
-            raise ModelError('No commits yet')
+            raise ModelError("No commits yet")
         if target == state.head or target_tip == current_tip:
             return None
-        message = 'Merge branch ' + quote(target) + ' into ' + quote(state.head)
+        message = "Merge branch " + quote(target) + " into " + quote(state.head)
         return self._create_node(message, (current_tip, target_tip))
 
     def _create_node(self, message: str, parents: Sequence[str]) -> Commit:
@@ -232,7 +243,7 @@ class Repository:
         """
         validate_text(message)
         if not isinstance(parents, (tuple, list)):
-            raise ModelError('Invalid args')
+            raise ModelError("Invalid args")
         parent_ids = tuple(parents)
         for parent in parent_ids:
             validate_text(parent)
@@ -241,15 +252,21 @@ class Repository:
         seen = set()
         for parent in parent_ids:
             if parent in seen:
-                raise ModelError('Invalid args')
+                raise ModelError("Invalid args")
             if parent not in state.commits:
-                raise ModelError('Unknown commit: ' + quote(parent))
+                raise ModelError("Unknown commit: " + quote(parent))
             seen.add(parent)
         if state.next_sequence > MAX_SEQUENCE:
-            raise ModelError('Hash space exhausted')
+            raise ModelError("Hash space exhausted")
         sequence = state.next_sequence
-        node = Commit(f'c{sequence:016x}', message, state.user,
-                      _timestamp(self._clock()), parent_ids, sequence)
+        node = Commit(
+            f"c{sequence:016x}",
+            message,
+            state.user,
+            _timestamp(self._clock()),
+            parent_ids,
+            sequence,
+        )
         commits, branches = dict(state.commits), dict(state.branches)
         parent_map, children = dict(state.parents), dict(state.children)
         keywords, authors = dict(state.keyword_index), dict(state.author_index)
@@ -266,9 +283,16 @@ class Repository:
         # aliases. Values are frozen Commit objects, tuples, frozensets or tip
         # strings/None. All mutations are complete; sealing and constructing
         # the whole snapshot must succeed before the single publication below.
-        staged = RepositorySnapshot(state.user, state.head, _seal_owned(branches),
-                                    _seal_owned(commits), _seal_owned(parent_map),
-                                    _seal_owned(children), _seal_owned(keywords),
-                                    _seal_owned(authors), sequence + 1)
+        staged = RepositorySnapshot(
+            state.user,
+            state.head,
+            _seal_owned(branches),
+            _seal_owned(commits),
+            _seal_owned(parent_map),
+            _seal_owned(children),
+            _seal_owned(keywords),
+            _seal_owned(authors),
+            sequence + 1,
+        )
         self._state = staged
         return node

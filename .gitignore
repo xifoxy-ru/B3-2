@@ -2,3 +2,5 @@ __pycache__/
 *.py[cod]
 /benchmark_results.json
 /tooling/benchmark_results.json
+.ruff_cache/
+.venv/
