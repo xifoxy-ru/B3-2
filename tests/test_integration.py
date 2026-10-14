@@ -49,7 +49,7 @@ def full_state(repo):
 class IntegratedWorkflows(unittest.TestCase):
     def test_fixed_clock_repl_divergence_queries_diff_and_recovery(self):
         h1, h2, h3, h4, h5 = IDS
-        offsets = (0, 2, 1, 3, 4)  # date sorting must differ from creation order.
+        offsets = (0, 2, 1, 3, 4)
         clock = iter(BASE_TIME + timedelta(seconds=n) for n in offsets)
         repo = Repository(clock=lambda: next(clock))
         times = tuple(
@@ -229,7 +229,7 @@ class IntegratedWorkflows(unittest.TestCase):
             (repo.branches["main"], repo.next_sequence, repo.commits[h3].parents),
             (h3, 4, (h2,)),
         )
-        perform("MERGE old")  # distinct ancestor tips still create ordered two parents.
+        perform("MERGE old")
         self.assertEqual((repo.commits[h4].parents, repo.next_sequence), ((h3, h1), 5))
         self.assertEqual(
             tuple(c.hash for c in perform("SEARCH login").commits), (h1, h2, h3)
@@ -314,9 +314,7 @@ class IntegratedWorkflows(unittest.TestCase):
                             + "\n",
                         ),
                     )
-                    self.assertNotIn(
-                        'iNiT "한 글"', proc.stdout
-                    )  # stdin is not echoed.
+                    self.assertNotIn('iNiT "한 글"', proc.stdout)
             self.assertEqual(
                 (old.read_bytes(), bad.read_bytes(), new.read_bytes()),
                 (b"alpha\nbeta\n", b"\xff", b"alpha\nadded\nbeta"),

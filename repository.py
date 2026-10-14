@@ -127,7 +127,15 @@ class Repository:
             raise ModelError("Invalid args")
         self._clock = _utc_now if clock is None else clock
         self._state = RepositorySnapshot(
-            None, None, *(_readonly({}) for _ in range(6)), allocator_start
+            user=None,
+            head=None,
+            branches=_readonly({}),
+            commits=_readonly({}),
+            parents=_readonly({}),
+            children=_readonly({}),
+            keyword_index=_readonly({}),
+            author_index=_readonly({}),
+            next_sequence=allocator_start,
         )
 
     def snapshot(self) -> RepositorySnapshot:
@@ -279,10 +287,7 @@ class Repository:
         for token in message_tokens(message):
             keywords[token] = keywords.get(token, frozenset()) | {node.hash}
         authors[state.user] = authors.get(state.user, frozenset()) | {node.hash}
-        # These six dicts are fresh local copies with no escaping mutable
-        # aliases. Values are frozen Commit objects, tuples, frozensets or tip
-        # strings/None. All mutations are complete; sealing and constructing
-        # the whole snapshot must succeed before the single publication below.
+
         staged = RepositorySnapshot(
             state.user,
             state.head,

@@ -94,7 +94,6 @@ def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list
         merged = []
         i = j = 0
         while i < len(left) and j < len(right):
-            # Prefer the left input on equal keys without comparing values.
             if right[j][0] < left[i][0]:
                 merged.append(right[j])
                 j += 1

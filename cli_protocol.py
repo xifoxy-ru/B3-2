@@ -35,7 +35,6 @@ class _CommandRule:
     result_counts: tuple[int, ...] = ()
 
 
-# 고정 문법은 한 표에서 관리하고 SEARCH의 값 검사는 별도로 유지한다.
 _COMMAND_RULES = {
     "INIT": _CommandRule((1,), result_counts=(1,)),
     "BRANCH": _CommandRule((1,), result_counts=(1,)),
@@ -204,7 +203,6 @@ def format_result(result: CommandResult | GraphResult | DiffResult) -> str:
     return ""
 
 
-# 기존 cli import와 pickle의 전역 이름을 유지하며 역방향 import는 하지 않는다.
 for _public_object in (
     Command,
     CommandResult,

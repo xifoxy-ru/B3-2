@@ -268,8 +268,7 @@ class ModelTests(unittest.TestCase):
                 )
 
                 def fail_on_graph(values):
-                    # A nonempty set of children identifies a graph map after
-                    # other mappings have sealed; no helper call-count oracle.
+
                     if any(
                         isinstance(value, frozenset) and value
                         for value in values.values()

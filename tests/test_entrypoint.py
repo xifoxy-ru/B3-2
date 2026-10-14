@@ -5,6 +5,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 from cli import run_repl
@@ -52,7 +53,10 @@ class BrokenOnce:
         return sys.__stderr__.write(value)
     def flush(self):
         return sys.__stderr__.flush()
-cli.run_repl = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
+def interrupt():
+    raise KeyboardInterrupt()
+
+cli.run_repl = interrupt
 """
         for stderr_setup, status, diagnostic in (
             ("", 130, "Interrupted\n"),
@@ -80,20 +84,67 @@ cli.run_repl = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
 
     def test_entrypoint_internal_failures_are_sanitized(self):
         cases = (
-            'cli.Repository = lambda: (_ for _ in ()).throw(RuntimeError("secret"))',
-            'cli.execute_command = lambda *a: (_ for _ in ()).throw(RuntimeError("secret"))',
-            'cli.format_result = lambda *a: (_ for _ in ()).throw(RuntimeError("secret"))',
-            'class Broken(io.StringIO):\n failed = False\n def flush(self):\n  if not self.failed:\n   self.failed = True\n   raise OSError("secret")\n  return super().flush()\nsys.stdout = Broken()',
-            'class Broken(io.StringIO):\n def write(self, value):\n  if value != "mini-git> ": raise OSError("secret")\n  return super().write(value)\nsys.stdout = Broken()',
-            'class Broken(io.StringIO):\n def write(self, value): raise OSError("secret")\nsys.stderr = Broken()',
+            dedent("""
+                def fail_constructor():
+                    raise RuntimeError("secret")
+
+                cli.Repository = fail_constructor
+            """),
+            dedent("""
+                def fail_execution(*args):
+                    raise RuntimeError("secret")
+
+                cli.execute_command = fail_execution
+            """),
+            dedent("""
+                def fail_formatting(*args):
+                    raise RuntimeError("secret")
+
+                cli.format_result = fail_formatting
+            """),
+            dedent("""
+                class Broken(io.StringIO):
+                    failed = False
+
+                    def flush(self):
+                        if not self.failed:
+                            self.failed = True
+                            raise OSError("secret")
+                        return super().flush()
+
+                sys.stdout = Broken()
+            """),
+            dedent("""
+                class Broken(io.StringIO):
+                    def write(self, value):
+                        if value != "mini-git> ":
+                            raise OSError("secret")
+                        return super().write(value)
+
+                sys.stdout = Broken()
+            """),
+            dedent("""
+                class Broken(io.StringIO):
+                    def write(self, value):
+                        raise OSError("secret")
+
+                sys.stderr = Broken()
+            """),
         )
         for setup in cases:
-            script = (
-                'import cli, io, runpy, sys\nsys.stdin = io.StringIO("INIT A\\nunknown\\n")\n'
-                + setup
-                + "\nrunpy.run_path("
-                + repr(str(ROOT / "main.py"))
-                + ', run_name="__main__")'
+            script = dedent(
+                r"""
+                import cli
+                import io
+                import runpy
+                import sys
+
+                sys.stdin = io.StringIO("INIT A\nunknown\n")
+                """
+            )
+            script += setup
+            script += (
+                f"\nrunpy.run_path({str(ROOT / 'main.py')!r}, run_name='__main__')"
             )
             with self.subTest(setup=setup):
                 proc = subprocess.run(
@@ -103,7 +154,7 @@ cli.run_repl = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
                     text=True,
                 )
                 self.assertEqual(proc.returncode, 1)
-                # A broken stderr cannot display diagnostics, but must not leak details.
+
                 self.assertIn(proc.stderr, ("Internal error\n", "", "\n"))
                 self.assertNotIn("secret", proc.stdout + proc.stderr)
                 self.assertNotIn("Traceback", proc.stdout + proc.stderr)

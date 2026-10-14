@@ -160,7 +160,7 @@ class Merge(unittest.TestCase):
             self.assertEqual(str(caught.exception), message)
             self.assertIs(r.snapshot(), before)
         self.assertEqual(r.commit("a").sequence, 1)
-        # External unborn target fixture; no public mutation API is introduced.
+
         r._state = replace(
             r.snapshot(),
             branches=MappingProxyType({"main": r.branches["main"], "empty": None}),

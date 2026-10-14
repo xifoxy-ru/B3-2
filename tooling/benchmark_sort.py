@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from algorithms import insertion_sort, merge_sort
 
 SEED = 20261006
+MEASURED_REPEATS = 5
 DISTRIBUTIONS = ("random", "ascending", "descending", "duplicate-heavy")
 
 
@@ -64,6 +65,9 @@ def run_benchmark(*, sizes=(100, 1000, 5000), algorithms=None, timer=None):
     )
     timer = time.perf_counter_ns if timer is None else timer
     results = []
+    rounds = [("warmup", -1)] + [
+        ("measured", iteration) for iteration in range(MEASURED_REPEATS)
+    ]
     for size, distribution, original in datasets(sizes):
         digest = hashlib.sha256(
             json.dumps(original, separators=(",", ":")).encode()
@@ -80,24 +84,23 @@ def run_benchmark(*, sizes=(100, 1000, 5000), algorithms=None, timer=None):
             for name in ("merge", "insertion")
         }
         schedule = []
-        for iteration in range(-1, 5):
+        for kind, iteration in rounds:
+            is_warmup = kind == "warmup"
             order = (
                 ("merge", "insertion")
-                if iteration == -1 or iteration % 2 == 0
+                if is_warmup or iteration % 2 == 0
                 else ("insertion", "merge")
             )
             schedule.append(
                 {
-                    "kind": "warmup" if iteration == -1 else "measured",
+                    "kind": kind,
                     "iteration": iteration,
                     "order": list(order),
                 }
             )
             for name in order:
                 algorithm = algorithms[name]
-                fresh = list(
-                    original
-                )  # outside timing; algorithm's own copy is inside.
+                fresh = list(original)
                 begin = timer()
                 try:
                     output = algorithm(fresh)
@@ -114,17 +117,17 @@ def run_benchmark(*, sizes=(100, 1000, 5000), algorithms=None, timer=None):
                 entry["valid"] = entry["valid"] and check["pass"]
                 if not check["pass"]:
                     entry["errors"].append({"iteration": iteration, "check": check})
-                if iteration == -1:
+                if is_warmup:
                     entry["warmup_correctness"] = check
                 else:
                     entry["raw_ns"].append(elapsed)
                     entry["correctness"].append(check)
         valid = all(entry["valid"] for entry in entries.values())
         for entry in entries.values():
-            # A failure of either algorithm invalidates the entire dataset result.
             entry["dataset_valid"] = valid
             if valid:
-                entry["median_ns"] = insertion_sort(entry["raw_ns"])[2]
+                samples = insertion_sort(entry["raw_ns"])
+                entry["median_ns"] = samples[len(samples) // 2]
         results.append(
             {
                 "size": size,
@@ -158,7 +161,7 @@ def run_benchmark(*, sizes=(100, 1000, 5000), algorithms=None, timer=None):
             "duplicate-heavy": "n randrange(0,10)",
         },
         "warmup": 1,
-        "measured_repeats": 5,
+        "measured_repeats": MEASURED_REPEATS,
         "timer": "perf_counter_ns",
         "unit": "ns",
         "timing_scope": "sorting call only; fresh copy/setup and all validation excluded; internal allocations included",

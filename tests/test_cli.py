@@ -445,7 +445,7 @@ class CLI(unittest.TestCase):
             )
         self.assertIs(caught.exception, failure)
         self.assertEqual(err.getvalue(), "")
-        self.assertEqual(r.user, "A")  # Output failure follows publication.
+        self.assertEqual(r.user, "A")
 
     def test_actual_entrypoint_exit_codes_and_quiet_import(self):
         from pathlib import Path

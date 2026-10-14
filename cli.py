@@ -16,24 +16,13 @@ from algorithms import (
 )
 from cli_protocol import (
     Command as Command,
-)
-from cli_protocol import (
     CommandResult as CommandResult,
-)
-from cli_protocol import (
     DiffResult as DiffResult,
-)
-from cli_protocol import (
     GraphResult as GraphResult,
-)
-from cli_protocol import (
     format_result as format_result,
-)
-from cli_protocol import (
     parse_command as parse_command,
 )
-from repository import Commit as Commit
-from repository import ModelError, Repository, quote, validate_text
+from repository import Commit as Commit, ModelError, Repository, quote, validate_text
 
 
 def read_text_lines(path: str) -> tuple[str, ...]:
@@ -91,13 +80,11 @@ def execute_command(
         node = repo.merge(args[0])
         values = () if node is None else (node.hash, branch, node.message)
         return CommandResult(verb, values)
-    # Only the model's append-only state guarantees increasing parent sequences.
-    # Generic helper/duck-typed graph fixtures retain Kahn ordering.
+
     order = creation_order if isinstance(repo, Repository) else None
     if verb == "LOG":
         if args:
             if args[0] == "--sort-by=date":
-                # Retain lambda callable metadata; Ruff marks def conversion unsafe.
                 sort_key = lambda node: (node.timestamp, node.sequence)  # noqa: E731
             else:
                 sort_key = lambda node: (node.author, node.sequence)  # noqa: E731
