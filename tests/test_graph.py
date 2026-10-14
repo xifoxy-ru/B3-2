@@ -404,7 +404,7 @@ class Graph(unittest.TestCase):
         self.assertEqual(
             (code, out.getvalue(), err.getvalue()),
             (
-                0,
+                None,
                 expected,
                 'Invalid args\nRepository not initialized\nUnknown commit: "x"\nUnknown commit: "x"\n'
                 'Unknown commit: "y"\nUnknown commit: "x"\n',

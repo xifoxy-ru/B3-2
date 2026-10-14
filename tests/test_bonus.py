@@ -333,7 +333,7 @@ class Diff(unittest.TestCase):
                 run_repl(
                     stdin=io.StringIO(source), stdout=out, stderr=err, repository=r
                 ),
-                0,
+                None,
             )
             self.assertEqual(out.getvalue(), "mini-git> mini-git> ")
             self.assertEqual(

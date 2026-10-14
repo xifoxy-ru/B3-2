@@ -145,45 +145,37 @@ def execute_command(
 
 def run_repl(
     *, stdin=None, stdout=None, stderr=None, repository: Repository | None = None
-) -> int:
-    """Own prompts/I/O and exit status; resolve default streams at call time.
+) -> None:
+    """Own prompts/I/O; resolve default streams at call time.
 
-    Domain errors continue; interrupts return 130 and unexpected read,
-    execution, formatting or output failures return 1 without traceback.
-    Before-publication faults preserve state; output faults are fatal and do
-    not roll back an already published successful model transition.
+    Domain errors continue; interrupts and unexpected failures propagate.
+    Before-publication faults preserve state; output faults do not roll back
+    an already published successful model transition.
     """
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
-    try:
-        repo = Repository() if repository is None else repository
-        while True:
-            stdout.write("mini-git> ")
-            stdout.flush()
-            line = stdin.readline()
-            if line == "":
-                return 0
-            if line.endswith("\n"):
+    repo = Repository() if repository is None else repository
+    while True:
+        stdout.write("mini-git> ")
+        stdout.flush()
+        line = stdin.readline()
+        if line == "":
+            break
+        if line.endswith("\n"):
+            line = line[:-1]
+            if line.endswith("\r"):
                 line = line[:-1]
-                if line.endswith("\r"):
-                    line = line[:-1]
-            try:
-                command = parse_command(line)
-                if command is None:
-                    continue
-                result = execute_command(repo, command)
-            except ModelError as error:
-                stderr.write(str(error) + "\n")
+        try:
+            command = parse_command(line)
+            if command is None:
                 continue
-            rendered = format_result(result)
-            if rendered:
-                stdout.write(rendered)
-            if command.verb in ("EXIT", "QUIT"):
-                return 0
-    except KeyboardInterrupt:
-        stderr.write("Interrupted\n")
-        return 130
-    except Exception:
-        stderr.write("Internal error\n")
-        return 1
+            result = execute_command(repo, command)
+        except ModelError as error:
+            stderr.write(str(error) + "\n")
+            continue
+        rendered = format_result(result)
+        if rendered:
+            stdout.write(rendered)
+        if command.verb in ("EXIT", "QUIT"):
+            break

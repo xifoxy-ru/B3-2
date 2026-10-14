@@ -71,7 +71,7 @@ class CLI(unittest.TestCase):
             + f'Committed {H3} on "main": "Third"\n'
             + P
         )
-        self.assertEqual((code, out.getvalue(), err), (0, expected, ""))
+        self.assertEqual((code, out.getvalue(), err), (None, expected, ""))
         self.assertEqual(len(out.flushes), 8)
         self.assertEqual(
             (r.user, r.head, dict(r.branches), r.next_sequence),
@@ -121,7 +121,8 @@ class CLI(unittest.TestCase):
         r = Repository(clock=lambda: T)
         code, out, err = self.session("INIT ' 한글 '\nCOMMIT ' # $X `x` '\nexit\n", r)
         self.assertEqual(
-            (code, err, r.user, r.commits[H1].message), (0, "", " 한글 ", " # $X `x` ")
+            (code, err, r.user, r.commits[H1].message),
+            (None, "", " 한글 ", " # $X `x` "),
         )
         self.assertIn('Current user: " \\ud55c\\uae00 "\n', out.getvalue())
         self.assertIn(f'Committed {H1} on "main": " # $X `x` "\n', out.getvalue())
@@ -200,7 +201,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(
             (code, out.getvalue(), err),
             (
-                0,
+                None,
                 P * 6,
                 "Invalid args\nInvalid args\nInvalid args\n"
                 "Repository not initialized\nInvalid args\n",
@@ -216,7 +217,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(
             (code, err),
             (
-                0,
+                None,
                 'Branch already exists: "main"\nNo commits yet\n'
                 'Unknown branch: "MAIN"\nRepository already initialized\n',
             ),
@@ -307,7 +308,7 @@ class CLI(unittest.TestCase):
             "BRANCH --author=x\nSWITCH --author=x\nCOMMIT --fix\nQUIT\n",
             r,
         )
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, err), (None, ""))
         self.assertEqual(
             dict(r.branches),
             {"main": H1, "Feature": H1, "feature": H1, "--author=x": H2},
@@ -325,7 +326,7 @@ class CLI(unittest.TestCase):
         code, out, err = self.session(
             'COMMIT ""\nCOMMIT rejected\nSWITCH main\nEXIT\n', r
         )
-        self.assertEqual((code, err), (0, "Invalid args\nHash space exhausted\n"))
+        self.assertEqual((code, err), (None, "Invalid args\nHash space exhausted\n"))
         self.assertEqual(out.getvalue(), P * 3 + 'Switched to branch: "main"\n' + P)
         self.assertIs(r.snapshot(), before)
 
@@ -357,7 +358,7 @@ class CLI(unittest.TestCase):
         self.assertEqual(
             (code, out.getvalue(), err),
             (
-                0,
+                None,
                 P * 3 + "Initialized repository.\n"
                 'Current branch: "main"\nCurrent user: "A"\n' + P,
                 "",
@@ -367,7 +368,9 @@ class CLI(unittest.TestCase):
         self.assertEqual(out.flushes[-1], out.getvalue())
         self.assertNotIn("INIT A", out.getvalue())
         code, out, err = self.session("")
-        self.assertEqual((code, out.getvalue(), len(out.flushes), err), (0, P, 1, ""))
+        self.assertEqual(
+            (code, out.getvalue(), len(out.flushes), err), (None, P, 1, "")
+        )
 
     def test_default_streams_resolved_at_call_time(self):
         out, err = Flushed(), io.StringIO()
@@ -376,7 +379,7 @@ class CLI(unittest.TestCase):
             patch("sys.stdout", out),
             patch("sys.stderr", err),
         ):
-            self.assertEqual(run_repl(), 0)
+            self.assertIsNone(run_repl())
         self.assertEqual((out.getvalue(), err.getvalue(), len(out.flushes)), (P, "", 1))
 
     def test_clock_fault_fatal_preserves_state_and_retry_identifier(self):
@@ -391,12 +394,12 @@ class CLI(unittest.TestCase):
         r = Repository(clock=clock)
         r.init("A")
         before = r.snapshot()
-        code, out, err = self.session("COMMIT unpublished\nCOMMIT not reached\n", r)
-        self.assertEqual((code, out.getvalue(), err), (1, P, "Internal error\n"))
+        with self.assertRaisesRegex(RuntimeError, "private details"):
+            self.session("COMMIT unpublished\nCOMMIT not reached\n", r)
         self.assertIs(r.snapshot(), before)
         self.assertEqual(r.commit("retry").hash, H1)
 
-    def test_read_interrupt_and_internal_faults_no_traceback(self):
+    def test_read_interrupt_and_internal_faults_propagate_unchanged(self):
         class Broken:
             def __init__(self, failure):
                 self.failure = failure
@@ -404,44 +407,45 @@ class CLI(unittest.TestCase):
             def readline(self):
                 raise self.failure
 
-        for failure, code, text in (
-            (KeyboardInterrupt(), 130, "Interrupted\n"),
-            (OSError("private details"), 1, "Internal error\n"),
+        for failure in (KeyboardInterrupt(), OSError("private details")):
+            out, err = Flushed(), io.StringIO()
+            with self.assertRaises(type(failure)) as caught:
+                run_repl(stdin=Broken(failure), stdout=out, stderr=err)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual((out.getvalue(), err.getvalue()), (P, ""))
+        for target, failure in (
+            ("cli.format_result", RuntimeError("secret")),
+            ("cli.execute_command", RuntimeError("secret")),
+            ("cli.format_result", ModelError("formatter defect")),
         ):
             out, err = Flushed(), io.StringIO()
-            self.assertEqual(
-                run_repl(stdin=Broken(failure), stdout=out, stderr=err), code
-            )
-            self.assertEqual((out.getvalue(), err.getvalue()), (P, text))
-        for target in ("cli.format_result", "cli.execute_command"):
-            with patch(target, side_effect=RuntimeError("secret")):
-                code, out, err = self.session("EXIT\n")
-            self.assertEqual((code, out.getvalue(), err), (1, P, "Internal error\n"))
-        with patch("cli.format_result", side_effect=ModelError("formatter defect")):
-            code, out, err = self.session("EXIT\n")
-        self.assertEqual((code, out.getvalue(), err), (1, P, "Internal error\n"))
+            with patch(target, side_effect=failure):
+                with self.assertRaises(type(failure)) as caught:
+                    run_repl(stdin=io.StringIO("EXIT\n"), stdout=out, stderr=err)
+            self.assertIs(caught.exception, failure)
+            self.assertEqual((out.getvalue(), err.getvalue()), (P, ""))
+
+    def test_output_failure_propagates_after_publication(self):
+        failure = OSError("output failed")
 
         class OutputFault(Flushed):
             def write(self, value):
                 if value != P:
-                    raise OSError("output failed")
+                    raise failure
                 return super().write(value)
 
         err = io.StringIO()
         r = Repository()
-        self.assertEqual(
+        with self.assertRaises(OSError) as caught:
             run_repl(
                 stdin=io.StringIO("INIT A\n"),
                 stdout=OutputFault(),
                 stderr=err,
                 repository=r,
-            ),
-            1,
-        )
-        self.assertEqual(err.getvalue(), "Internal error\n")
-        self.assertEqual(
-            r.user, "A"
-        )  # publication happened before fatal output failure
+            )
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(r.user, "A")  # Output failure follows publication.
 
     def test_actual_entrypoint_exit_codes_and_quiet_import(self):
         from pathlib import Path

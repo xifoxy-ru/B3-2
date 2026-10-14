@@ -126,7 +126,7 @@ class IntegratedWorkflows(unittest.TestCase):
             self.assertEqual(
                 (code, out.getvalue(), err.getvalue()),
                 (
-                    0,
+                    None,
                     "".join(PROMPT + r for r in results),
                     'Unknown command: "WHAT"\nInvalid args\n',
                 ),

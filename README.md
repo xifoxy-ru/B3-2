@@ -20,7 +20,7 @@ python3 main.py
 - `tests/`: 모델, 입력/출력, 그래프, 검색/정렬, 병합/파일 비교와 여러 기능을 잇는 통합 테스트.
 - `tooling/benchmark_sort.py`: 두 정렬의 재현 가능한 입력·측정·정확성 검사를 담당한다.
 
-`main`, `repository`, `algorithms`, `cli_protocol`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli import parse_command, run_repl`을 사용한다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr와 종료 코드를 맡는다.
+`main`, `repository`, `algorithms`, `cli_protocol`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli import parse_command, run_repl`을 사용한다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr를 맡는다. 정상 종료는 `None`을 반환하고 KeyboardInterrupt와 예상하지 못한 오류는 호출자에게 전달한다. 실행 진입점 `main`이 진단과 프로세스 종료 코드를 맡는다.
 
 ## 커밋, 브랜치와 실패 원자성
 
@@ -103,7 +103,7 @@ mini-git> ␠
 
 ### 오류, 출력 채널과 종료
 
-명령 오류는 stderr에 한 줄을 쓰고 다음 입력을 받는다. 실패한 명령의 성공 결과는 stdout에 없지만 이미 출력한 프롬프트는 남는다. 빈/공백 줄은 프롬프트 이후 결과 없이 넘어간다. 정상 EXIT/QUIT와 EOF는 종료 코드 0이고 이전 명령 오류가 있어도 정상 종료 코드는 0이다. EOF를 확인하는 마지막 입력 시도에도 프롬프트가 생긴다. KeyboardInterrupt는 stderr `Interrupted`와 코드 130, 예상하지 못한 내부/I/O 오류는 traceback 대신 `Internal error`와 코드 1로 종료한다.
+명령 오류는 stderr에 한 줄을 쓰고 다음 입력을 받는다. 실패한 명령의 성공 결과는 stdout에 없지만 이미 출력한 프롬프트는 남는다. 빈/공백 줄은 프롬프트 이후 결과 없이 넘어간다. 정상 EXIT/QUIT와 EOF는 종료 코드 0이고 이전 명령 오류가 있어도 정상 종료 코드는 0이다. EOF를 확인하는 마지막 입력 시도에도 프롬프트가 생긴다. 실행 진입점에서 KeyboardInterrupt는 stderr `Interrupted`와 코드 130, 예상하지 못한 내부/I/O 오류는 traceback 대신 `Internal error`와 코드 1로 종료한다. `run_repl`을 직접 호출하면 정상 종료는 `None`이며 이 예외들은 원래 예외 그대로 전달된다.
 
 | 상황 | stderr 한 줄 |
 |---|---|

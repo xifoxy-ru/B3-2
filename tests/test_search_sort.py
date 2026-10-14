@@ -450,7 +450,8 @@ class IntegratedP4(unittest.TestCase):
             + p
         )
         self.assertEqual(
-            run_repl(stdin=io.StringIO(source), stdout=out, stderr=err, repository=r), 0
+            run_repl(stdin=io.StringIO(source), stdout=out, stderr=err, repository=r),
+            None,
         )
         self.assertEqual(out.getvalue(), expected)
         self.assertEqual(err.getvalue(), "Invalid args\n")
