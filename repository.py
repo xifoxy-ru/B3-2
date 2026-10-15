@@ -289,15 +289,15 @@ class Repository:
         authors[state.user] = authors.get(state.user, frozenset()) | {node.hash}
 
         staged = RepositorySnapshot(
-            state.user,
-            state.head,
-            _seal_owned(branches),
-            _seal_owned(commits),
-            _seal_owned(parent_map),
-            _seal_owned(children),
-            _seal_owned(keywords),
-            _seal_owned(authors),
-            sequence + 1,
+            user=state.user,
+            head=state.head,
+            branches=_seal_owned(branches),
+            commits=_seal_owned(commits),
+            parents=_seal_owned(parent_map),
+            children=_seal_owned(children),
+            keyword_index=_seal_owned(keywords),
+            author_index=_seal_owned(authors),
+            next_sequence=sequence + 1,
         )
         self._state = staged
         return node

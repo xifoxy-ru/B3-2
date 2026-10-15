@@ -199,7 +199,8 @@ def format_result(result: CommandResult | GraphResult | DiffResult) -> str:
     if verb == "MERGE" and not values:
         return "Already up to date\n"
     if verb in ("COMMIT", "MERGE"):
-        return f"Committed {values[0]} on {quote(values[1])}: {quote(values[2])}\n"
+        commit_hash, branch_name, message = values
+        return f"Committed {commit_hash} on {quote(branch_name)}: {quote(message)}\n"
     return ""
 
 

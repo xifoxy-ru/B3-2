@@ -206,7 +206,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 82개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 loader 기준 90개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 
@@ -216,7 +216,7 @@ python3 tooling/benchmark_sort.py --output /tmp/mini-git-benchmark.json
 
 프로토콜은 `Random(20261006)` **하나**를 사용해 크기100→1000→5000, 각 크기에서 random→ascending→descending→duplicate-heavy 순서로 12개 dataset을 만든다. random은 n개 `randrange(0,10*n)`, ascending은 `range(n)`, descending은 `range(n-1,-1,-1)`, duplicate-heavy는 n개 `randrange(0,10)`이다. 입력 digest는 compact JSON integer list UTF-8의 SHA-256이다.
 
-각 dataset/정렬에 warmup1회·measured5회다. warmup과 measured0/2/4는 merge→insertion, measured1/3은 insertion→merge다. 매 실행 같은 원본의 fresh copy를 준비하고 `perf_counter_ns()`는 **정렬 호출만** 잰다. 입력 생성·fresh copy·검증·출력은 timing 밖이고 정렬 함수 자체의 copy/할당은 안에 포함한다. 검증은 nondecreasing order, Counter multiset 동등, 별도 tag fixture의 안정성이다. 어느 정렬이든 실패하면 dataset 전체를 invalid로 표시하고 양쪽 median은 null이다. 중앙값은 직접 `insertion_sort(raw_ns)[2]`로 구한다.
+각 dataset/정렬에 warmup1회·measured5회다. warmup과 measured0/2/4는 merge→insertion, measured1/3은 insertion→merge다. 매 실행 같은 원본의 fresh copy를 준비하고 `perf_counter_ns()`는 **정렬 호출만** 잰다. 입력 생성·fresh copy·검증·출력은 timing 밖이고 정렬 함수 자체의 copy/할당은 안에 포함한다. 검증은 nondecreasing order, Counter multiset 동등, 별도 tag fixture의 안정성이다. 어느 정렬이든 실패하면 dataset 전체를 invalid로 표시하고 양쪽 median은 null이다. 중앙값은 `samples = insertion_sort(raw_ns)`로 측정값을 정렬한 뒤 `samples[len(samples)//2]`로 구한다. 측정 횟수는 5회로 고정되어 있어 가운데 세 번째 값이다.
 
 ### 실제 관측 중앙값
 

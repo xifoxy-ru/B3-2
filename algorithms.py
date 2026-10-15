@@ -172,9 +172,8 @@ def search_keywords(
         candidates.intersection_update(posting)
         if not candidates:
             return ()
-    return (topological_order if order is None else order)(
-        commits, frozenset(candidates)
-    )
+    order_commits = topological_order if order is None else order
+    return order_commits(commits, frozenset(candidates))
 
 
 def search_author(
@@ -194,7 +193,8 @@ def search_author(
     candidates = author_index.get(author, frozenset())
     if not candidates:
         return ()
-    return (topological_order if order is None else order)(commits, candidates)
+    order_commits = topological_order if order is None else order
+    return order_commits(commits, candidates)
 
 
 def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
@@ -220,7 +220,8 @@ def ancestors(
             reached.add(parent)
             pending.extend(commits[parent].parents)
     reached.discard(node)
-    return (topological_order if order is None else order)(commits, reached)
+    order_commits = topological_order if order is None else order
+    return order_commits(commits, reached)
 
 
 def shortest_path(
