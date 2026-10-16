@@ -203,7 +203,7 @@ class Repository:
             raise ModelError("No commits yet")
         branches = dict(state.branches)
         branches[name] = tip
-        self._state = replace(state, branches=_readonly(branches))
+        self._state = replace(state, branches=_seal_owned(branches))
 
     def switch(self, name: str) -> None:
         """Move symbolic HEAD by exact name; switching to current HEAD is a no-op."""
