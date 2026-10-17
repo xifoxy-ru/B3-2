@@ -253,8 +253,12 @@ class Graph(unittest.TestCase):
             )
         with self.assertRaisesRegex(ModelError, 'Unknown commit: "missing"'):
             ancestors(g, "missing")
-        with self.assertRaisesRegex(ModelError, "Invalid args"):
-            shortest_path(g, "missing", "")
+        for invalid in ("", " ", "bad\x00", None, [], 1, True):
+            for first, second in (("missing", invalid), (invalid, "missing")):
+                with self.subTest(first=first, second=second):
+                    with self.assertRaises(ModelError) as caught:
+                        shortest_path(g, first, second)
+                    self.assertEqual(str(caught.exception), "Invalid args")
 
     def test_normal_multi_parent_state_and_next_id(self):
         r = Repository(clock=lambda: datetime(2026, 10, 6, tzinfo=timezone.utc))

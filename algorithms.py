@@ -236,8 +236,9 @@ def shortest_path(
     """
     validate_text(first)
     validate_text(second)
-    _known_commit(commits, first)
-    _known_commit(commits, second)
+    for node in (first, second):
+        if node not in commits:
+            raise ModelError("Unknown commit: " + quote(node))
     if first == second:
         return (first,)
     adjacency = {node: set() for node in commits}
