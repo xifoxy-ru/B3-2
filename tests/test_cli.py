@@ -8,14 +8,13 @@ from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from cli import (
+from cli import execute_command, run_repl
+from cli_protocol import (
     Command,
     CommitResult,
     InitResult,
-    execute_command,
     format_result,
     parse_command,
-    run_repl,
 )
 from repository import ModelError, Repository
 

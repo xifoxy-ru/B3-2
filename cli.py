@@ -1,4 +1,4 @@
-"""Command execution routing, file reads and REPL I/O; protocol reexports."""
+"""Command execution routing, file reads and REPL I/O."""
 
 import os
 import stat
@@ -15,19 +15,19 @@ from algorithms import (
     topological_order,
 )
 from cli_protocol import (
-    BranchResult as BranchResult,
-    Command as Command,
-    CommitListResult as CommitListResult,
-    CommitResult as CommitResult,
-    DiffResult as DiffResult,
-    InitResult as InitResult,
-    MergeUnchangedResult as MergeUnchangedResult,
-    PathResult as PathResult,
+    BranchResult,
+    Command,
+    CommitListResult,
+    CommitResult,
+    DiffResult,
+    InitResult,
+    MergeUnchangedResult,
+    PathResult,
     Result,
-    format_result as format_result,
-    parse_command as parse_command,
+    format_result,
+    parse_command,
 )
-from repository import Commit as Commit, ModelError, Repository, quote, validate_text
+from repository import ModelError, Repository, quote, validate_text
 
 
 def read_text_lines(path: str) -> tuple[str, ...]:

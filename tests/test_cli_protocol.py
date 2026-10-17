@@ -1,4 +1,4 @@
-"""Compatibility at the extracted protocol and legacy CLI import boundary."""
+"""Canonical protocol imports, pickle globals and immutable result contracts."""
 
 import inspect
 import pickle
@@ -12,31 +12,30 @@ import cli_protocol
 
 
 class ProtocolCompatibility(unittest.TestCase):
-    def test_legacy_exports_and_pickle_global_identity(self):
+    def test_canonical_imports_and_pickle_global_identity(self):
         objects = (
-            cli.Command("COMMIT", ["message"]),
-            cli.DiffResult([["+ ", "line"]]),
+            cli_protocol.Command("COMMIT", ["message"]),
+            cli_protocol.DiffResult([["+ ", "line"]]),
         )
         for value in objects:
             with self.subTest(name=type(value).__name__):
                 kind = type(value)
                 self.assertIs(getattr(cli_protocol, kind.__name__), kind)
-                self.assertEqual(kind.__module__, "cli")
+                self.assertEqual(kind.__module__, "cli_protocol")
                 self.assertEqual(pickle.loads(pickle.dumps(value)), value)
-                self.assertIn(b"cli", pickle.dumps(value))
+                self.assertIn(b"cli_protocol", pickle.dumps(value))
                 with self.assertRaises(FrozenInstanceError):
                     setattr(value, fields(value)[0].name, None)
         for name in ("parse_command", "format_result"):
-            function = getattr(cli, name)
-            self.assertIs(function, getattr(cli_protocol, name))
-            self.assertEqual(function.__module__, "cli")
+            function = getattr(cli_protocol, name)
+            self.assertEqual(function.__module__, "cli_protocol")
             self.assertIs(pickle.loads(pickle.dumps(function)), function)
         self.assertEqual(
-            str(inspect.signature(cli.Command)),
+            str(inspect.signature(cli_protocol.Command)),
             "(verb: str, arguments: tuple[str, ...] = ()) -> None",
         )
 
-    def test_protocol_first_import_is_quiet_and_legacy_pickle_resolves(self):
+    def test_protocol_first_import_and_pickle_are_quiet(self):
         script = """
 import sys
 import cli_protocol
@@ -44,8 +43,9 @@ assert 'cli' not in sys.modules
 import pickle
 value = cli_protocol.Command('LOG', ['--sort-by=date'])
 assert pickle.loads(pickle.dumps(value)) == value
-import cli
-assert cli.Command is cli_protocol.Command
+for function in (cli_protocol.parse_command, cli_protocol.format_result):
+    assert pickle.loads(pickle.dumps(function)) is function
+assert 'cli' not in sys.modules
 """
         completed = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True, check=False
@@ -68,16 +68,16 @@ assert cli.Command is cli_protocol.Command
 class SemanticResults(unittest.TestCase):
     def test_current_types_import_pickle_frozen_and_equality(self):
         values = (
-            cli.InitResult("A"),
-            cli.BranchResult("BRANCH", "dev"),
-            cli.BranchResult("SWITCH", "dev"),
-            cli.CommitResult("hash", "main", "message"),
-            cli.MergeUnchangedResult(),
-            cli.CommitListResult("LOG"),
-            cli.CommitListResult("SEARCH"),
-            cli.CommitListResult("ANCESTORS"),
-            cli.PathResult(["a", "b"]),
-            cli.PathResult(None),
+            cli_protocol.InitResult("A"),
+            cli_protocol.BranchResult("BRANCH", "dev"),
+            cli_protocol.BranchResult("SWITCH", "dev"),
+            cli_protocol.CommitResult("hash", "main", "message"),
+            cli_protocol.MergeUnchangedResult(),
+            cli_protocol.CommitListResult("LOG"),
+            cli_protocol.CommitListResult("SEARCH"),
+            cli_protocol.CommitListResult("ANCESTORS"),
+            cli_protocol.PathResult(["a", "b"]),
+            cli_protocol.PathResult(None),
         )
         for value in values:
             with self.subTest(value=value):
@@ -90,12 +90,15 @@ class SemanticResults(unittest.TestCase):
                     with self.assertRaises(FrozenInstanceError):
                         setattr(value, field.name, None)
         self.assertNotEqual(
-            cli.BranchResult("BRANCH", "dev"), cli.BranchResult("SWITCH", "dev")
+            cli_protocol.BranchResult("BRANCH", "dev"),
+            cli_protocol.BranchResult("SWITCH", "dev"),
         )
-        self.assertEqual(cli.MergeUnchangedResult(), cli.MergeUnchangedResult())
+        self.assertEqual(
+            cli_protocol.MergeUnchangedResult(), cli_protocol.MergeUnchangedResult()
+        )
         self.assertFalse(hasattr(cli, "CommandResult"))
         self.assertFalse(hasattr(cli_protocol, "GraphResult"))
-        self.assertEqual(cli.format_result(None), "")
+        self.assertEqual(cli_protocol.format_result(None), "")
 
     def test_direct_invalid_inputs_and_detachment(self):
         from repository import ModelError, Repository
@@ -105,41 +108,41 @@ class SemanticResults(unittest.TestCase):
         node = repo.commit("message")
         rows = [node]
         path = [node.hash]
-        commits = cli.CommitListResult("LOG", rows)
-        route = cli.PathResult(path)
+        commits = cli_protocol.CommitListResult("LOG", rows)
+        route = cli_protocol.PathResult(path)
         rows.clear()
         path.clear()
         self.assertEqual(commits.commits, (node,))
         self.assertEqual(route.path, (node.hash,))
         for invalid in (None, "", " ", 1, [], "bad\x00"):
             for factory in (
-                lambda: cli.InitResult(invalid),
-                lambda: cli.BranchResult("BRANCH", invalid),
-                lambda: cli.CommitResult(invalid, "main", "message"),
-                lambda: cli.CommitResult("hash", invalid, "message"),
-                lambda: cli.CommitResult("hash", "main", invalid),
+                lambda: cli_protocol.InitResult(invalid),
+                lambda: cli_protocol.BranchResult("BRANCH", invalid),
+                lambda: cli_protocol.CommitResult(invalid, "main", "message"),
+                lambda: cli_protocol.CommitResult("hash", invalid, "message"),
+                lambda: cli_protocol.CommitResult("hash", "main", invalid),
             ):
                 with self.subTest(invalid=invalid, factory=factory):
                     with self.assertRaises(ModelError):
                         factory()
         for factory in (
-            lambda: cli.BranchResult("COMMIT", "main"),
-            lambda: cli.BranchResult([], "main"),
-            lambda: cli.CommitListResult("PATH"),
-            lambda: cli.CommitListResult([], []),
-            lambda: cli.CommitListResult("LOG", None),
-            lambda: cli.CommitListResult("LOG", ["hash"]),
-            lambda: cli.PathResult([]),
-            lambda: cli.PathResult("hash"),
-            lambda: cli.PathResult([""]),
-            lambda: cli.PathResult([node]),
+            lambda: cli_protocol.BranchResult("COMMIT", "main"),
+            lambda: cli_protocol.BranchResult([], "main"),
+            lambda: cli_protocol.CommitListResult("PATH"),
+            lambda: cli_protocol.CommitListResult([], []),
+            lambda: cli_protocol.CommitListResult("LOG", None),
+            lambda: cli_protocol.CommitListResult("LOG", ["hash"]),
+            lambda: cli_protocol.PathResult([]),
+            lambda: cli_protocol.PathResult("hash"),
+            lambda: cli_protocol.PathResult([""]),
+            lambda: cli_protocol.PathResult([node]),
         ):
             with self.assertRaises(ModelError):
                 factory()
         with self.assertRaises(TypeError):
-            cli.CommitListResult("LOG", path=["hash"])
+            cli_protocol.CommitListResult("LOG", path=["hash"])
         with self.assertRaises(TypeError):
-            cli.PathResult(["hash"], commits=[node])
+            cli_protocol.PathResult(["hash"], commits=[node])
 
     def test_explicit_merge_outcome_and_exit(self):
         from repository import Repository
@@ -148,9 +151,9 @@ class SemanticResults(unittest.TestCase):
         repo.init("A")
         repo.commit("seed")
         before = repo.snapshot()
-        result = cli.execute_command(repo, cli.Command("MERGE", ["main"]))
-        self.assertIsInstance(result, cli.MergeUnchangedResult)
+        result = cli.execute_command(repo, cli_protocol.Command("MERGE", ["main"]))
+        self.assertIsInstance(result, cli_protocol.MergeUnchangedResult)
         self.assertIs(repo.snapshot(), before)
-        self.assertEqual(cli.format_result(result), "Already up to date\n")
+        self.assertEqual(cli_protocol.format_result(result), "Already up to date\n")
         for verb in ("EXIT", "QUIT"):
-            self.assertIsNone(cli.execute_command(repo, cli.Command(verb)))
+            self.assertIsNone(cli.execute_command(repo, cli_protocol.Command(verb)))

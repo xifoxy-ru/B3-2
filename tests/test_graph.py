@@ -10,13 +10,12 @@ from types import MappingProxyType
 from unittest.mock import patch
 
 from algorithms import ancestors, creation_order, shortest_path, topological_order
-from cli import (
+from cli import execute_command, run_repl
+from cli_protocol import (
     CommitListResult,
     PathResult,
-    execute_command,
     format_result,
     parse_command,
-    run_repl,
 )
 from repository import Commit, ModelError, Repository
 

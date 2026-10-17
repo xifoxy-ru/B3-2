@@ -16,13 +16,11 @@ from types import MappingProxyType
 from unittest.mock import patch
 
 from algorithms import line_diff
-from cli import (
+from cli import execute_command, read_text_lines, run_repl
+from cli_protocol import (
     DiffResult,
-    execute_command,
     format_result,
     parse_command,
-    read_text_lines,
-    run_repl,
 )
 from repository import MAX_SEQUENCE, ModelError, Repository
 

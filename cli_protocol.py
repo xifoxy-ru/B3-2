@@ -236,13 +236,3 @@ def format_result(result: Result) -> str:
     if isinstance(result, CommitResult):
         return f"Committed {result.hash} on {quote(result.branch)}: {quote(result.message)}\n"
     return ""
-
-
-for _public_object in (
-    Command,
-    DiffResult,
-    parse_command,
-    format_result,
-):
-    _public_object.__module__ = "cli"
-del _public_object

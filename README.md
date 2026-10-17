@@ -20,7 +20,7 @@ python3 main.py
 - `tests/`: 모델, 입력/출력, 그래프, 검색/정렬, 병합/파일 비교와 여러 기능을 잇는 통합 테스트.
 - `tooling/benchmark_sort.py`: 두 정렬의 재현 가능한 입력·측정·정확성 검사를 담당한다.
 
-`main`, `repository`, `algorithms`, `cli_protocol`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli import parse_command, run_repl`을 사용한다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr를 맡는다. 정상 종료는 `None`을 반환하고 KeyboardInterrupt와 예상하지 못한 오류는 호출자에게 전달한다. 실행 진입점 `main`이 진단과 프로세스 종료 코드를 맡는다.
+`main`, `repository`, `algorithms`, `cli_protocol`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli_protocol import parse_command, format_result`, `from cli import run_repl`을 사용한다. `cli_protocol`의 명령·결과 자료형과 파서·포매터는 정의된 모듈 이름으로 pickle에 기록된다. 과거 `cli` import 경로나 pickle 전역 이름의 호환성은 보장하지 않는다. 실행에 필요한 일반 import 이름은 `cli`에서 우연히 접근 가능할 수 있다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr를 맡는다. 정상 종료는 `None`을 반환하고 KeyboardInterrupt와 예상하지 못한 오류는 호출자에게 전달한다. 실행 진입점 `main`이 진단과 프로세스 종료 코드를 맡는다.
 
 ## 커밋, 브랜치와 실패 원자성
 

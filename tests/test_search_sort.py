@@ -19,12 +19,11 @@ from algorithms import (
     search_author,
     search_keywords,
 )
-from cli import (
+from cli import execute_command, run_repl
+from cli_protocol import (
     CommitListResult,
-    execute_command,
     format_result,
     parse_command,
-    run_repl,
 )
 from repository import Commit, ModelError, Repository
 
