@@ -68,8 +68,6 @@ class RepositorySnapshot:
     head: str | None
     branches: Mapping[str, str | None]
     commits: Mapping[str, Commit]
-    parents: Mapping[str, tuple[str, ...]]
-    children: Mapping[str, frozenset[str]]
     keyword_index: Mapping[str, frozenset[str]]
     author_index: Mapping[str, frozenset[str]]
     next_sequence: int
@@ -131,8 +129,6 @@ class Repository:
             head=None,
             branches=_readonly({}),
             commits=_readonly({}),
-            parents=_readonly({}),
-            children=_readonly({}),
             keyword_index=_readonly({}),
             author_index=_readonly({}),
             next_sequence=allocator_start,
@@ -157,14 +153,6 @@ class Repository:
     @property
     def commits(self) -> Mapping[str, Commit]:
         return self._state.commits
-
-    @property
-    def parents(self) -> Mapping[str, tuple[str, ...]]:
-        return self._state.parents
-
-    @property
-    def children(self) -> Mapping[str, frozenset[str]]:
-        return self._state.children
 
     @property
     def keyword_index(self) -> Mapping[str, frozenset[str]]:
@@ -276,14 +264,9 @@ class Repository:
             sequence,
         )
         commits, branches = dict(state.commits), dict(state.branches)
-        parent_map, children = dict(state.parents), dict(state.children)
         keywords, authors = dict(state.keyword_index), dict(state.author_index)
         commits[node.hash] = node
         branches[state.head] = node.hash
-        parent_map[node.hash] = parent_ids
-        children[node.hash] = frozenset()
-        for parent in parent_ids:
-            children[parent] = children[parent] | {node.hash}
         for token in message_tokens(message):
             keywords[token] = keywords.get(token, frozenset()) | {node.hash}
         authors[state.user] = authors.get(state.user, frozenset()) | {node.hash}
@@ -293,8 +276,6 @@ class Repository:
             head=state.head,
             branches=_seal_owned(branches),
             commits=_seal_owned(commits),
-            parents=_seal_owned(parent_map),
-            children=_seal_owned(children),
             keyword_index=_seal_owned(keywords),
             author_index=_seal_owned(authors),
             next_sequence=sequence + 1,

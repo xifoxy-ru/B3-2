@@ -30,7 +30,7 @@ python3 main.py
 
 새 노드는 기존의 서로 다른 부모만 참조하며 기존 노드/edge를 바꾸지 않는다. 새 노드에서 이미 있는 노드로만 부모 연결을 추가하므로 cycle이 생길 수 없고 DAG를 유지한다. 병합은 두 부모를 가지지만 탐색 함수 자체는 부모 수를 두 개로 제한하지 않는다.
 
-모델은 새 mappings·postings·인접정보와 다음 allocator 값을 먼저 구성한 뒤 상태 참조를 한 번 바꿔 함께 공개한다. 검증 오류나 공개 전 clock/생성 실패에서는 사용자·HEAD·브랜치·모든 커밋 필드·부모/자식 관계·두 역색인·다음 ID가 보존된다. 성공 no-op과 읽기 조회도 이 상태 전체를 바꾸지 않는다. 단, 모델이 성공 공개된 뒤 stdout 쓰기에 실패하면 이미 만들어진 커밋을 되돌리는 출력 트랜잭션은 제공하지 않는다.
+모델은 새 mappings·postings·Commit.parents와 다음 allocator 값을 먼저 구성한 뒤 상태 참조를 한 번 바꿔 함께 공개한다. 검증 오류나 공개 전 clock/생성 실패에서는 사용자·HEAD·브랜치·모든 커밋 필드·부모/자식 관계·두 역색인·다음 ID가 보존된다. 성공 no-op과 읽기 조회도 이 상태 전체를 바꾸지 않는다. 단, 모델이 성공 공개된 뒤 stdout 쓰기에 실패하면 이미 만들어진 커밋을 되돌리는 출력 트랜잭션은 제공하지 않는다.
 
 ## 입력 문법과 명령
 
@@ -120,7 +120,7 @@ mini-git> ␠
 
 ## MERGE의 의미
 
-서로 다른 유효 tip이면 현재 tip을 첫 부모, 대상 tip을 둘째 부모로 새 커밋을 만든다. 대상이 현재의 조상이거나 반대 조상 관계여도 fast-forward 없이 두 부모를 만든다. message는 정확히 `Merge branch Q(target) into Q(current)`이며 작성자는 INIT 사용자다. 현재 브랜치만 새 tip으로 전진하고 두 역색인과 부모/자식 인접정보를 함께 갱신한다.
+서로 다른 유효 tip이면 현재 tip을 첫 부모, 대상 tip을 둘째 부모로 새 커밋을 만든다. 대상이 현재의 조상이거나 반대 조상 관계여도 fast-forward 없이 두 부모를 만든다. message는 정확히 `Merge branch Q(target) into Q(current)`이며 작성자는 INIT 사용자다. 현재 브랜치만 새 tip으로 전진하고 두 역색인을 함께 갱신한다. 부모 연결은 새 노드의 `Commit.parents`에만 저장하며, PATH는 조회할 때 이를 이용해 임시 무방향 인접정보를 구성한다.
 
 같은 브랜치나 같은 tip이면 `Already up to date` 성공 no-op이고 allocator·clock·상태를 바꾸지 않는다. tip이 unborn이면 이 no-op 판정보다 먼저 `No commits yet`다. 이는 파일 내용을 합치는 Git merge가 아니라 메타데이터 DAG 병합이다.
 
@@ -181,7 +181,7 @@ SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 정상 R
 
 ### 상태 생성 비용
 
-hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits/parents/children mappings, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 이번 부모의 child set, 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. COMMIT/MERGE는 새로 만든 여섯 private dict의 변경을 모두 끝낸 뒤 소유권 seal로 감싸므로 공개 시 mapping을 다시 복사하지 않는다. 외부 입력을 받는 defensive helper는 복사를 유지하며 기존 불변 노드와 바뀌지 않은 postings는 공유한다. 모든 seal과 snapshot 생성이 성공한 뒤 상태를 한 번 공개하므로 중간 실패는 기존 snapshot과 다음 ID를 보존한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
+hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits mapping, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. COMMIT/MERGE는 새로 만든 네 private dict의 변경을 모두 끝낸 뒤 소유권 seal로 감싸므로 공개 시 mapping을 다시 복사하지 않는다. 외부 입력을 받는 defensive helper는 복사를 유지하며 기존 불변 노드와 바뀌지 않은 postings는 공유한다. 모든 seal과 snapshot 생성이 성공한 뒤 상태를 한 번 공개하므로 중간 실패는 기존 snapshot과 다음 ID를 보존한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
 
 ## 개발 도구
 

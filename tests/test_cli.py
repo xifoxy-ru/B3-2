@@ -77,10 +77,9 @@ class CLI(unittest.TestCase):
             (r.user, r.head, dict(r.branches), r.next_sequence),
             ("Alice", "main", {"main": H3, "dev": H2}, 4),
         )
-        self.assertEqual(dict(r.parents), {H1: (), H2: (H1,), H3: (H1,)})
         self.assertEqual(
-            dict(r.children),
-            {H1: frozenset((H2, H3)), H2: frozenset(), H3: frozenset()},
+            {h: node.parents for h, node in r.commits.items()},
+            {H1: (), H2: (H1,), H3: (H1,)},
         )
         self.assertEqual(
             dict(r.keyword_index),

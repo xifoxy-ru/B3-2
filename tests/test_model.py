@@ -42,8 +42,6 @@ def snapshot_values(s):
             key: (c.hash, c.message, c.author, c.timestamp, c.parents, c.sequence)
             for key, c in s.commits.items()
         },
-        dict(s.parents),
-        dict(s.children),
         dict(s.keyword_index),
         dict(s.author_index),
         s.next_sequence,
@@ -65,7 +63,7 @@ class ModelTests(unittest.TestCase):
 
     def test_uninitialized_and_value_precedence(self):
         r = Repository(clock=lambda: T)
-        self.assertEqual(full(r), (None, None, {}, {}, {}, {}, {}, {}, 1))
+        self.assertEqual(full(r), (None, None, {}, {}, {}, {}, 1))
         for op in (r.commit, r.branch, r.switch):
             self.reject(r, "Repository not initialized", op, "x")
             self.reject(r, "Invalid args", op, "")
@@ -76,7 +74,7 @@ class ModelTests(unittest.TestCase):
     def test_init_unborn_and_reinit(self):
         r = self.repo(" Alice 한 글 ")
         self.assertEqual(
-            full(r), (" Alice 한 글 ", "main", {"main": None}, {}, {}, {}, {}, {}, 1)
+            full(r), (" Alice 한 글 ", "main", {"main": None}, {}, {}, {}, 1)
         )
         self.reject(r, "Repository already initialized", r.init, "Bob")
         self.reject(r, "Invalid args", r.init, "\t")
@@ -101,8 +99,6 @@ class ModelTests(unittest.TestCase):
                     H1: (H1, "Login login, LOGIN", "Alice", TS, (), 1),
                     H2: (H2, "login payment", "Alice", TS, (H1,), 2),
                 },
-                {H1: (), H2: (H1,)},
-                {H1: frozenset({H2}), H2: frozenset()},
                 {
                     "login": frozenset({H1, H2}),
                     "login,": frozenset({H1}),
@@ -131,10 +127,11 @@ class ModelTests(unittest.TestCase):
         )
         self.assertEqual(feature.parents, (H1,))
         self.assertEqual(main.parents, (H1,))
-        self.assertEqual(r.children[H1], frozenset({H2, H3}))
+        self.assertEqual(r.commits[H1].parents, ())
         self.assertEqual(root, old_snapshot.commits[H1])
         self.assertEqual(dict(old_snapshot.branches), {"main": H1})
-        self.assertEqual(old_snapshot.children[H1], frozenset())
+        self.assertEqual(set(old_snapshot.commits), {H1})
+        self.assertEqual(old_snapshot.commits[H1].parents, ())
         before = full(r)
         r.switch("main")
         self.assertEqual(full(r), before)
@@ -151,24 +148,14 @@ class ModelTests(unittest.TestCase):
         d = r._create_node("d", supplied)
         supplied.clear()
         self.assertEqual(d.parents, (H3, H1, H2))
-        self.assertEqual(dict(r.parents), {H1: (), H2: (H1,), H3: (), H4: (H3, H1, H2)})
         self.assertEqual(
-            dict(r.children),
-            {
-                H1: frozenset({H2, H4}),
-                H2: frozenset({H4}),
-                H3: frozenset({H4}),
-                H4: frozenset(),
-            },
+            {h: node.parents for h, node in r.commits.items()},
+            {H1: (), H2: (H1,), H3: (), H4: (H3, H1, H2)},
         )
-        for child, parents in r.parents.items():
-            for parent in parents:
+        for node in r.commits.values():
+            for parent in node.parents:
                 self.assertIn(parent, r.commits)
-                self.assertIn(child, r.children[parent])
-                self.assertLess(r.commits[parent].sequence, r.commits[child].sequence)
-        for parent, children in r.children.items():
-            for child in children:
-                self.assertIn(parent, r.parents[child])
+                self.assertLess(r.commits[parent].sequence, node.sequence)
 
     def test_unknown_duplicate_parent_errors_and_continuation(self):
         r = self.repo()
@@ -200,15 +187,12 @@ class ModelTests(unittest.TestCase):
         for mapping in (
             r.branches,
             r.commits,
-            r.parents,
-            r.children,
             r.keyword_index,
             r.author_index,
         ):
             with self.assertRaises(TypeError):
                 mapping["corrupt"] = "value"
         for frozen in (
-            r.children[H1],
             r.keyword_index["token"],
             r.author_index["Alice"],
         ):
@@ -267,7 +251,7 @@ class ModelTests(unittest.TestCase):
                     else (lambda: r.commit("new token"))
                 )
 
-                def fail_on_graph(values):
+                def fail_on_postings(values):
 
                     if any(
                         isinstance(value, frozenset) and value
@@ -276,7 +260,7 @@ class ModelTests(unittest.TestCase):
                         raise RuntimeError("sealing broke")
                     return _seal_owned(values)
 
-                with patch("repository._seal_owned", side_effect=fail_on_graph):
+                with patch("repository._seal_owned", side_effect=fail_on_postings):
                     with self.assertRaisesRegex(RuntimeError, "sealing broke"):
                         operation()
                 self.assertIs(r.snapshot(), before)

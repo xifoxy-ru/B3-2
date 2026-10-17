@@ -74,12 +74,12 @@ class Merge(unittest.TestCase):
             },
         )
         self.assertEqual(
-            dict(r.children),
+            {h: n.parents for h, n in r.commits.items()},
             {
-                a.hash: frozenset((m.hash, f.hash)),
-                m.hash: frozenset((node.hash,)),
-                f.hash: frozenset((node.hash,)),
-                node.hash: frozenset(),
+                a.hash: (),
+                m.hash: (a.hash,),
+                f.hash: (a.hash,),
+                node.hash: (m.hash, f.hash),
             },
         )
         for h, n in old_nodes.items():

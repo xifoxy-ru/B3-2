@@ -38,8 +38,6 @@ def full_state(repo):
             h: (c.hash, c.message, c.author, c.timestamp, c.parents, c.sequence)
             for h, c in state.commits.items()
         },
-        dict(state.parents),
-        dict(state.children),
         dict(state.keyword_index),
         dict(state.author_index),
         state.next_sequence,
@@ -135,13 +133,6 @@ class IntegratedWorkflows(unittest.TestCase):
                 (old.read_bytes(), new.read_bytes()), (b"a\r\nb\n", b"a\nx\nb\n")
             )
         parents = {h1: (), h2: (h1,), h3: (h1,), h4: (h2, h3), h5: (h4,)}
-        children = {
-            h1: frozenset((h2, h3)),
-            h2: frozenset((h4,)),
-            h3: frozenset((h4,)),
-            h4: frozenset((h5,)),
-            h5: frozenset(),
-        }
         keywords = {
             "root": frozenset((h1,)),
             "login": frozenset((h1, h2, h3)),
@@ -167,8 +158,6 @@ class IntegratedWorkflows(unittest.TestCase):
                 "main",
                 {"main": h5, "feature": h3},
                 expected_nodes,
-                parents,
-                children,
                 keywords,
                 {AUTHOR: frozenset(IDS)},
                 6,
