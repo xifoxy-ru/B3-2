@@ -9,15 +9,20 @@ from itertools import combinations, permutations
 from types import MappingProxyType
 from unittest.mock import patch
 
-from algorithms import ancestors, creation_order, shortest_path, topological_order
-from cli import execute_command, run_repl
-from cli_protocol import (
+from mini_git.algorithms import (
+    ancestors,
+    creation_order,
+    shortest_path,
+    topological_order,
+)
+from mini_git.cli import execute_command, run_repl
+from mini_git.cli_protocol import (
     CommitListResult,
     PathResult,
     format_result,
     parse_command,
 )
-from repository import Commit, ModelError, Repository
+from mini_git.repository import Commit, ModelError, Repository
 
 T = "2026-10-06T00:00:00.000000Z"
 
@@ -323,9 +328,12 @@ class Graph(unittest.TestCase):
             before = repo.snapshot()
             with (
                 patch(
-                    "algorithms.topological_order", side_effect=AssertionError("Kahn")
+                    "mini_git.algorithms.topological_order",
+                    side_effect=AssertionError("Kahn"),
                 ),
-                patch("cli.topological_order", side_effect=AssertionError("Kahn")),
+                patch(
+                    "mini_git.cli.topological_order", side_effect=AssertionError("Kahn")
+                ),
             ):
                 self.assertEqual(
                     execute_command(repo, parse_command("LOG")).commits,

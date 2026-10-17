@@ -10,9 +10,9 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from cli import execute_command, run_repl
-from cli_protocol import parse_command
-from repository import ModelError, Repository
+from mini_git.cli import execute_command, run_repl
+from mini_git.cli_protocol import parse_command
+from mini_git.repository import ModelError, Repository
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT = "mini-git> "

@@ -12,20 +12,20 @@ from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
-from algorithms import (
+from mini_git.algorithms import (
     creation_order,
     insertion_sort,
     merge_sort,
     search_author,
     search_keywords,
 )
-from cli import execute_command, run_repl
-from cli_protocol import (
+from mini_git.cli import execute_command, run_repl
+from mini_git.cli_protocol import (
     CommitListResult,
     format_result,
     parse_command,
 )
-from repository import Commit, ModelError, Repository
+from mini_git.repository import Commit, ModelError, Repository
 
 T = "2026-10-06T00:00:00.000000Z"
 
@@ -179,7 +179,8 @@ class IndexedSearch(unittest.TestCase):
             repo = NormalView()
             repo.init("A")
             with patch(
-                "algorithms.topological_order", side_effect=AssertionError("Kahn")
+                "mini_git.algorithms.topological_order",
+                side_effect=AssertionError("Kahn"),
             ):
                 for line, allowed, expected in [
                     ('SEARCH "payment login"', ("s2", "s3"), ("s2", "s3")),

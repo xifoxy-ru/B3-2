@@ -3,7 +3,7 @@
 from collections import deque
 from typing import Callable, Mapping, Sequence
 
-from repository import Commit, ModelError, message_tokens, quote, validate_text
+from .repository import Commit, ModelError, message_tokens, quote, validate_text
 
 
 def _heap_push(heap: list[tuple[int, str]], entry: tuple[int, str]) -> None:

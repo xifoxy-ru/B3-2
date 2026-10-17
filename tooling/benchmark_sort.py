@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from algorithms import insertion_sort, merge_sort
+from mini_git.algorithms import insertion_sort, merge_sort
 
 SEED = 20261006
 MEASURED_REPEATS = 5

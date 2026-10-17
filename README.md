@@ -13,14 +13,15 @@ python3 main.py
 기존 정렬 측정 환경은 Python 3.14.6이다. P1 모듈 분리 후 기존 74개 테스트와 진입점·import·의존성 경계 검사는 Python 3.10에서 통과했다. 새로운 패키지 설치는 필요하지 않다.
 
 - `main.py`: 실행 진입점.
-- `repository.py`: 불변 `Commit`, `RepositorySnapshot`, 원자적 상태를 소유하는 `Repository`와 모델 검증 helper.
-- `algorithms.py`: 파일 I/O 없는 그래프·검색·정렬·논리 줄 비교 함수.
-- `cli_protocol.py`: 고정 명령 규칙표·파서·불변 결과형·포매터.
-- `cli.py`: 명령 실행기·파일 읽기·REPL과 기존 프로토콜 API의 명시적 재export.
+- `mini_git/__init__.py`: 부수 효과나 재export가 없는 최소 패키지 표시.
+- `mini_git/repository.py`: 불변 `Commit`, `RepositorySnapshot`, 원자적 상태를 소유하는 `Repository`와 모델 검증 helper.
+- `mini_git/algorithms.py`: 파일 I/O 없는 그래프·검색·정렬·논리 줄 비교 함수.
+- `mini_git/cli_protocol.py`: 고정 명령 규칙표·파서·불변 결과형·포매터.
+- `mini_git/cli.py`: 명령 실행기·파일 읽기·REPL.
 - `tests/`: 모델, 입력/출력, 그래프, 검색/정렬, 병합/파일 비교와 여러 기능을 잇는 통합 테스트.
 - `tooling/benchmark_sort.py`: 두 정렬의 재현 가능한 입력·측정·정확성 검사를 담당한다.
 
-`main`, `repository`, `algorithms`, `cli_protocol`, `cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from repository import Repository`, `from algorithms import merge_sort`, `from cli_protocol import parse_command, format_result`, `from cli import run_repl`을 사용한다. `cli_protocol`의 명령·결과 자료형과 파서·포매터는 정의된 모듈 이름으로 pickle에 기록된다. 과거 `cli` import 경로나 pickle 전역 이름의 호환성은 보장하지 않는다. 실행에 필요한 일반 import 이름은 `cli`에서 우연히 접근 가능할 수 있다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr를 맡는다. 정상 종료는 `None`을 반환하고 KeyboardInterrupt와 예상하지 못한 오류는 호출자에게 전달한다. 실행 진입점 `main`이 진단과 프로세스 종료 코드를 맡는다.
+`main`, `mini_git.repository`, `mini_git.algorithms`, `mini_git.cli_protocol`, `mini_git.cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from mini_git.repository import Repository`, `from mini_git.algorithms import merge_sort`, `from mini_git.cli_protocol import parse_command, format_result`, `from mini_git.cli import run_repl`을 사용한다. `mini_git.cli_protocol`의 명령·결과 자료형과 파서·포매터는 정의된 모듈 이름으로 pickle에 기록된다. 이전 루트 모듈(`repository`, `algorithms`, `cli_protocol`, `cli`)의 import 경로나 pickle 전역 이름의 호환성·마이그레이션은 보장하지 않는다. 호환용 shim 없이 새 pickle은 `mini_git.*` 정의 경로를 사용한다. 실행에 필요한 일반 import 이름은 `mini_git.cli`에서 우연히 접근 가능할 수 있다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr를 맡는다. 정상 종료는 `None`을 반환하고 KeyboardInterrupt와 예상하지 못한 오류는 호출자에게 전달한다. 실행 진입점 `main`이 진단과 프로세스 종료 코드를 맡는다.
 
 ## 커밋, 브랜치와 실패 원자성
 

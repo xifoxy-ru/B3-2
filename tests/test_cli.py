@@ -8,15 +8,15 @@ from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from cli import execute_command, run_repl
-from cli_protocol import (
+from mini_git.cli import execute_command, run_repl
+from mini_git.cli_protocol import (
     Command,
     CommitResult,
     InitResult,
     format_result,
     parse_command,
 )
-from repository import ModelError, Repository
+from mini_git.repository import ModelError, Repository
 
 H1, H2, H3 = ("c0000000000000001", "c0000000000000002", "c0000000000000003")
 T = datetime(2026, 10, 6, tzinfo=timezone.utc)
@@ -413,9 +413,9 @@ class CLI(unittest.TestCase):
             self.assertIs(caught.exception, failure)
             self.assertEqual((out.getvalue(), err.getvalue()), (P, ""))
         for target, failure in (
-            ("cli.format_result", RuntimeError("secret")),
-            ("cli.execute_command", RuntimeError("secret")),
-            ("cli.format_result", ModelError("formatter defect")),
+            ("mini_git.cli.format_result", RuntimeError("secret")),
+            ("mini_git.cli.execute_command", RuntimeError("secret")),
+            ("mini_git.cli.format_result", ModelError("formatter defect")),
         ):
             out, err = Flushed(), io.StringIO()
             with patch(target, side_effect=failure):
@@ -488,7 +488,8 @@ class Guard:
 old = sys.stdin, sys.stdout, sys.stderr
 sys.stdin = sys.stdout = sys.stderr = Guard()
 builtins.input = lambda *a: (_ for _ in ()).throw(AssertionError('input touched'))
-import main, cli, algorithms, repository
+import main
+from mini_git import cli, algorithms, repository
 assert not any(isinstance(v, repository.Repository) for module in (main, cli, algorithms, repository) for v in vars(module).values())
 sys.stdin, sys.stdout, sys.stderr = old
 """

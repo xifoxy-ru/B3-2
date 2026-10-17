@@ -15,14 +15,14 @@ from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import patch
 
-from algorithms import line_diff
-from cli import execute_command, read_text_lines, run_repl
-from cli_protocol import (
+from mini_git.algorithms import line_diff
+from mini_git.cli import execute_command, read_text_lines, run_repl
+from mini_git.cli_protocol import (
     DiffResult,
     format_result,
     parse_command,
 )
-from repository import MAX_SEQUENCE, ModelError, Repository
+from mini_git.repository import MAX_SEQUENCE, ModelError, Repository
 
 NOW = datetime(2026, 10, 6, tzinfo=timezone.utc)
 
@@ -300,7 +300,7 @@ class Diff(unittest.TestCase):
                     read_text_lines(name)
                 self.assertEqual(str(caught.exception), msg + ": " + json.dumps(name))
             p.write_text("a")
-            with patch("cli.os.access", return_value=False):
+            with patch("mini_git.cli.os.access", return_value=False):
                 with self.assertRaisesRegex(ModelError, "Permission denied"):
                     read_text_lines(str(p))
             for error, msg in [
@@ -380,7 +380,7 @@ class Benchmark(unittest.TestCase):
         spec.loader.exec_module(cls.b)
 
     def test_protocol_order_fresh_copies_timing_and_medians(self):
-        from algorithms import insertion_sort, merge_sort
+        from mini_git.algorithms import insertion_sort, merge_sort
 
         calls = []
         timings = iter(range(10000))
@@ -430,7 +430,7 @@ class Benchmark(unittest.TestCase):
                 self.assertTrue(entry["warmup_correctness"]["pass"])
 
     def test_invalid_algorithm_invalidates_entire_dataset(self):
-        from algorithms import merge_sort
+        from mini_git.algorithms import merge_sort
 
         def broken(values, **kwargs):
             return list(reversed(values))

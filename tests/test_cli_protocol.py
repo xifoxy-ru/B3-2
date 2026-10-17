@@ -7,8 +7,7 @@ import sys
 import unittest
 from dataclasses import FrozenInstanceError, fields
 
-import cli
-import cli_protocol
+from mini_git import cli, cli_protocol
 
 
 class ProtocolCompatibility(unittest.TestCase):
@@ -21,14 +20,14 @@ class ProtocolCompatibility(unittest.TestCase):
             with self.subTest(name=type(value).__name__):
                 kind = type(value)
                 self.assertIs(getattr(cli_protocol, kind.__name__), kind)
-                self.assertEqual(kind.__module__, "cli_protocol")
+                self.assertEqual(kind.__module__, "mini_git.cli_protocol")
                 self.assertEqual(pickle.loads(pickle.dumps(value)), value)
-                self.assertIn(b"cli_protocol", pickle.dumps(value))
+                self.assertIn(b"mini_git.cli_protocol", pickle.dumps(value))
                 with self.assertRaises(FrozenInstanceError):
                     setattr(value, fields(value)[0].name, None)
         for name in ("parse_command", "format_result"):
             function = getattr(cli_protocol, name)
-            self.assertEqual(function.__module__, "cli_protocol")
+            self.assertEqual(function.__module__, "mini_git.cli_protocol")
             self.assertIs(pickle.loads(pickle.dumps(function)), function)
         self.assertEqual(
             str(inspect.signature(cli_protocol.Command)),
@@ -38,14 +37,17 @@ class ProtocolCompatibility(unittest.TestCase):
     def test_protocol_first_import_and_pickle_are_quiet(self):
         script = """
 import sys
-import cli_protocol
-assert 'cli' not in sys.modules
+import mini_git
+assert not any(name.startswith('mini_git.') for name in sys.modules)
+assert set(vars(mini_git)).isdisjoint(('Repository', 'Command', 'run_repl'))
+from mini_git import cli_protocol
+assert 'mini_git.cli' not in sys.modules
 import pickle
 value = cli_protocol.Command('LOG', ['--sort-by=date'])
 assert pickle.loads(pickle.dumps(value)) == value
 for function in (cli_protocol.parse_command, cli_protocol.format_result):
     assert pickle.loads(pickle.dumps(function)) is function
-assert 'cli' not in sys.modules
+assert 'mini_git.cli' not in sys.modules
 """
         completed = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True, check=False
@@ -83,7 +85,7 @@ class SemanticResults(unittest.TestCase):
             with self.subTest(value=value):
                 kind = type(value)
                 self.assertIs(getattr(cli_protocol, kind.__name__), kind)
-                self.assertEqual(kind.__module__, "cli_protocol")
+                self.assertEqual(kind.__module__, "mini_git.cli_protocol")
                 self.assertEqual(pickle.loads(pickle.dumps(value)), value)
                 self.assertFalse(hasattr(value, "__dict__"))
                 for field in fields(value):
@@ -101,7 +103,7 @@ class SemanticResults(unittest.TestCase):
         self.assertEqual(cli_protocol.format_result(None), "")
 
     def test_direct_invalid_inputs_and_detachment(self):
-        from repository import ModelError, Repository
+        from mini_git.repository import ModelError, Repository
 
         repo = Repository()
         repo.init("A")
@@ -145,7 +147,7 @@ class SemanticResults(unittest.TestCase):
             cli_protocol.PathResult(["hash"], commits=[node])
 
     def test_explicit_merge_outcome_and_exit(self):
-        from repository import Repository
+        from mini_git.repository import Repository
 
         repo = Repository()
         repo.init("A")

@@ -4,7 +4,7 @@ import os
 import stat
 import sys
 
-from algorithms import (
+from .algorithms import (
     ancestors,
     creation_order,
     line_diff,
@@ -14,7 +14,7 @@ from algorithms import (
     shortest_path,
     topological_order,
 )
-from cli_protocol import (
+from .cli_protocol import (
     BranchResult,
     Command,
     CommitListResult,
@@ -27,7 +27,7 @@ from cli_protocol import (
     format_result,
     parse_command,
 )
-from repository import ModelError, Repository, quote, validate_text
+from .repository import ModelError, Repository, quote, validate_text
 
 
 def read_text_lines(path: str) -> tuple[str, ...]:

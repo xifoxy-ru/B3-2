@@ -4,7 +4,7 @@ import shlex
 from dataclasses import dataclass
 from typing import TypeAlias
 
-from repository import Commit, ModelError, quote, validate_text
+from .repository import Commit, ModelError, quote, validate_text
 
 
 @dataclass(frozen=True, slots=True)

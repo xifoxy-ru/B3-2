@@ -8,7 +8,7 @@ from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 
-from cli import run_repl
+from mini_git.cli import run_repl
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,13 +37,14 @@ class Entrypoint(unittest.TestCase):
 
     def test_constructor_interrupt_propagates_identity(self):
         failure = KeyboardInterrupt()
-        with patch("cli.Repository", side_effect=failure):
+        with patch("mini_git.cli.Repository", side_effect=failure):
             with self.assertRaises(KeyboardInterrupt) as caught:
                 run_repl(stdin=io.StringIO(""), stdout=io.StringIO())
         self.assertIs(caught.exception, failure)
 
     def test_interrupt_diagnostic_failure_is_sanitized(self):
-        setup = """import cli, runpy, sys
+        setup = """import runpy, sys
+from mini_git import cli
 class BrokenOnce:
     failed = False
     def write(self, value):
@@ -134,7 +135,7 @@ cli.run_repl = interrupt
         for setup in cases:
             script = dedent(
                 r"""
-                import cli
+                from mini_git import cli
                 import io
                 import runpy
                 import sys

@@ -8,7 +8,7 @@ from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from repository import (
+from mini_git.repository import (
     MAX_SEQUENCE,
     Commit,
     ModelError,
@@ -260,7 +260,9 @@ class ModelTests(unittest.TestCase):
                         raise RuntimeError("sealing broke")
                     return _seal_owned(values)
 
-                with patch("repository._seal_owned", side_effect=fail_on_postings):
+                with patch(
+                    "mini_git.repository._seal_owned", side_effect=fail_on_postings
+                ):
                     with self.assertRaisesRegex(RuntimeError, "sealing broke"):
                         operation()
                 self.assertIs(r.snapshot(), before)
@@ -369,7 +371,8 @@ class ModelTests(unittest.TestCase):
         r = self.repo()
         r.commit("seed")
         with patch(
-            "repository.message_tokens", side_effect=RuntimeError("staging broke")
+            "mini_git.repository.message_tokens",
+            side_effect=RuntimeError("staging broke"),
         ):
             self.reject(
                 r, "staging broke", r.commit, "unpublished", exception=RuntimeError
@@ -395,7 +398,8 @@ class ModelTests(unittest.TestCase):
 class Guard:
     def __getattr__(self, name): raise AssertionError("stdin accessed")
 sys.stdin = Guard()
-import main, cli, algorithms, repository
+import main
+from mini_git import cli, algorithms, repository
 assert not any(isinstance(value, repository.Repository) for module in (main, cli, algorithms, repository) for value in vars(module).values())
 """
         result = subprocess.run(

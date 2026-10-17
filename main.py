@@ -3,7 +3,7 @@
 import signal
 import sys
 
-from cli import run_repl
+from mini_git.cli import run_repl
 
 if __name__ == "__main__":
     try:
