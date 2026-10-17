@@ -2,6 +2,7 @@
 
 import shlex
 from dataclasses import dataclass
+from typing import TypeAlias
 
 from repository import Commit, ModelError, quote, validate_text
 
@@ -32,22 +33,21 @@ class DiffResult:
 class _CommandRule:
     argument_counts: tuple[int, ...]
     options: tuple[str, ...] = ()
-    result_counts: tuple[int, ...] = ()
 
 
 _COMMAND_RULES = {
-    "INIT": _CommandRule((1,), result_counts=(1,)),
-    "BRANCH": _CommandRule((1,), result_counts=(1,)),
-    "SWITCH": _CommandRule((1,), result_counts=(1,)),
-    "COMMIT": _CommandRule((1,), result_counts=(3,)),
+    "INIT": _CommandRule((1,)),
+    "BRANCH": _CommandRule((1,)),
+    "SWITCH": _CommandRule((1,)),
+    "COMMIT": _CommandRule((1,)),
     "LOG": _CommandRule((0, 1), ("--sort-by=date", "--sort-by=author")),
     "PATH": _CommandRule((2,)),
     "ANCESTORS": _CommandRule((1,)),
     "SEARCH": _CommandRule((1,)),
-    "MERGE": _CommandRule((1,), result_counts=(0, 3)),
+    "MERGE": _CommandRule((1,)),
     "DIFF": _CommandRule((2,)),
-    "EXIT": _CommandRule((0,), result_counts=(0,)),
-    "QUIT": _CommandRule((0,), result_counts=(0,)),
+    "EXIT": _CommandRule((0,)),
+    "QUIT": _CommandRule((0,)),
 }
 
 
@@ -86,60 +86,83 @@ class Command:
 
 
 @dataclass(frozen=True, slots=True)
-class CommandResult:
-    """Immutable success data; values are user, branch, or hash/branch/message.
+class InitResult:
+    """The initialized repository user."""
 
-    EXIT/QUIT contain no values. No result or formatter performs I/O.
-    MERGE has either no values for no-op or COMMIT-compatible values.
-    """
-
-    verb: str
-    values: tuple[str, ...] = ()
+    user: str
 
     def __post_init__(self) -> None:
-        if (
-            type(self.verb) is not str
-            or self.verb not in _COMMAND_RULES
-            or not _COMMAND_RULES[self.verb].result_counts
-            or not isinstance(self.values, (tuple, list))
-        ):
-            raise ModelError("Invalid args")
-        values = tuple(self.values)
-        if len(values) not in _COMMAND_RULES[self.verb].result_counts:
-            raise ModelError("Invalid args")
-        for value in values:
-            validate_text(value)
-        object.__setattr__(self, "values", values)
+        validate_text(self.user)
 
 
 @dataclass(frozen=True, slots=True)
-class GraphResult:
-    """Detached immutable graph query data, separate from transition results."""
+class BranchResult:
+    """The named branch created or selected by a transition."""
+
+    verb: str
+    branch: str
+
+    def __post_init__(self) -> None:
+        if type(self.verb) is not str or self.verb not in ("BRANCH", "SWITCH"):
+            raise ModelError("Invalid args")
+        validate_text(self.branch)
+
+
+@dataclass(frozen=True, slots=True)
+class CommitResult:
+    """The published commit, shared by COMMIT and successful MERGE."""
+
+    hash: str
+    branch: str
+    message: str
+
+    def __post_init__(self) -> None:
+        validate_text(self.hash)
+        validate_text(self.branch)
+        validate_text(self.message)
+
+
+@dataclass(frozen=True, slots=True)
+class MergeUnchangedResult:
+    """A successful MERGE that published no new commit."""
+
+
+@dataclass(frozen=True, slots=True)
+class CommitListResult:
+    """Detached immutable rows from a commit-list query."""
 
     verb: str
     commits: tuple[Commit, ...] = ()
-    path: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
-        if self.verb not in ("LOG", "ANCESTORS", "PATH", "SEARCH"):
-            raise ModelError("Invalid args")
-        if not isinstance(self.commits, (tuple, list)) or (
-            self.path is not None and not isinstance(self.path, (tuple, list))
+        if type(self.verb) is not str or self.verb not in (
+            "LOG",
+            "ANCESTORS",
+            "SEARCH",
         ):
+            raise ModelError("Invalid args")
+        if not isinstance(self.commits, (tuple, list)):
             raise ModelError("Invalid args")
         rows = tuple(self.commits)
         if any(not isinstance(node, Commit) for node in rows):
             raise ModelError("Invalid args")
-        path = None if self.path is None else tuple(self.path)
-        if self.verb == "PATH":
-            if rows or path == ():
-                raise ModelError("Invalid args")
-            if path is not None:
-                for node in path:
-                    validate_text(node)
-        elif path is not None:
-            raise ModelError("Invalid args")
         object.__setattr__(self, "commits", rows)
+
+
+@dataclass(frozen=True, slots=True)
+class PathResult:
+    """A detached nonempty path, or None when no path exists."""
+
+    path: tuple[str, ...] | None
+
+    def __post_init__(self) -> None:
+        if self.path is None:
+            return
+        if not isinstance(self.path, (tuple, list)) or not self.path:
+            raise ModelError("Invalid args")
+        path = tuple(self.path)
+        for node in path:
+            validate_text(node)
         object.__setattr__(self, "path", path)
 
 
@@ -164,17 +187,29 @@ def parse_command(line: str) -> Command | None:
     return Command(verb, tuple(tokens[1:]))
 
 
-def format_result(result: CommandResult | GraphResult | DiffResult) -> str:
+Result: TypeAlias = (
+    InitResult
+    | BranchResult
+    | CommitResult
+    | MergeUnchangedResult
+    | CommitListResult
+    | PathResult
+    | DiffResult
+    | None
+)
+
+
+def format_result(result: Result) -> str:
     """Render success data with exact ASCII JSON quoting and final LF per line."""
     if isinstance(result, DiffResult):
         if not result.rows:
             return "No differences\n"
         return "".join(prefix + quote(line) + "\n" for prefix, line in result.rows)
-    if isinstance(result, GraphResult):
-        if result.verb == "PATH":
-            return (
-                "No path" if result.path is None else "Path: " + "->".join(result.path)
-            ) + "\n"
+    if isinstance(result, PathResult):
+        return (
+            "No path" if result.path is None else "Path: " + "->".join(result.path)
+        ) + "\n"
+    if isinstance(result, CommitListResult):
         if not result.commits:
             return {
                 "LOG": "No commits",
@@ -186,28 +221,25 @@ def format_result(result: CommandResult | GraphResult | DiffResult) -> str:
             f"timestamp={node.timestamp} message={quote(node.message)}\n"
             for node in result.commits
         )
-    verb, values = result.verb, result.values
-    if verb == "INIT":
+    if isinstance(result, InitResult):
         return (
             'Initialized repository.\nCurrent branch: "main"\n'
-            "Current user: " + quote(values[0]) + "\n"
+            "Current user: " + quote(result.user) + "\n"
         )
-    if verb == "BRANCH":
-        return "Created branch: " + quote(values[0]) + "\n"
-    if verb == "SWITCH":
-        return "Switched to branch: " + quote(values[0]) + "\n"
-    if verb == "MERGE" and not values:
+    if isinstance(result, BranchResult):
+        prefix = (
+            "Created branch: " if result.verb == "BRANCH" else "Switched to branch: "
+        )
+        return prefix + quote(result.branch) + "\n"
+    if isinstance(result, MergeUnchangedResult):
         return "Already up to date\n"
-    if verb in ("COMMIT", "MERGE"):
-        commit_hash, branch_name, message = values
-        return f"Committed {commit_hash} on {quote(branch_name)}: {quote(message)}\n"
+    if isinstance(result, CommitResult):
+        return f"Committed {result.hash} on {quote(result.branch)}: {quote(result.message)}\n"
     return ""
 
 
 for _public_object in (
     Command,
-    CommandResult,
-    GraphResult,
     DiffResult,
     parse_command,
     format_result,

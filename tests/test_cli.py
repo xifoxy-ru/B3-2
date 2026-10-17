@@ -10,7 +10,8 @@ from unittest.mock import patch
 
 from cli import (
     Command,
-    CommandResult,
+    CommitResult,
+    InitResult,
     execute_command,
     format_result,
     parse_command,
@@ -250,7 +251,9 @@ class CLI(unittest.TestCase):
         self.assertEqual(format_result(result), 'Switched to branch: "main"\n')
         self.assertIs(r.snapshot(), before)
         result = execute_command(r, parse_command("COMMIT next"))
-        self.assertEqual(result.values, (H2, "main", "next"))
+        self.assertEqual(
+            (result.hash, result.branch, result.message), (H2, "main", "next")
+        )
         self.assertEqual(r.next_sequence, 3)
 
     def test_p5_merge_diff_errors_after_init_and_no_mutation(self):
@@ -320,7 +323,7 @@ class CLI(unittest.TestCase):
         r = Repository(clock=lambda: T, allocator_start=(1 << 64) - 1)
         r.init("A")
         first = execute_command(r, parse_command("COMMIT last"))
-        self.assertEqual(first.values[0], "cffffffffffffffff")
+        self.assertEqual(first.hash, "cffffffffffffffff")
         before = r.snapshot()
         code, out, err = self.session(
             'COMMIT ""\nCOMMIT rejected\nSWITCH main\nEXIT\n', r
@@ -334,19 +337,17 @@ class CLI(unittest.TestCase):
         c = Command("INIT", args)
         args[0] = "B"
         self.assertEqual(c.arguments, ("A",))
-        values = ["A"]
-        result = CommandResult("INIT", values)
-        values[0] = "B"
-        self.assertEqual(result.values, ("A",))
-        for obj, attr in ((c, "verb"), (result, "values")):
+        result = InitResult("A")
+        self.assertEqual(result.user, "A")
+        for obj, attr in ((c, "verb"), (result, "user")):
             with self.assertRaises(FrozenInstanceError):
                 setattr(obj, attr, "bad")
         for factory in (
             lambda: Command("init", ("A",)),
             lambda: Command("COMMIT", ("",)),
             lambda: Command("SEARCH", ("--author=",)),
-            lambda: CommandResult("LOG"),
-            lambda: CommandResult("COMMIT", ("x",)),
+            lambda: InitResult(""),
+            lambda: CommitResult("x", "main", ""),
             lambda: execute_command(Repository(), None),
         ):
             with self.assertRaises(ModelError):

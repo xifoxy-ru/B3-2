@@ -206,7 +206,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 loader 기준 90개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 loader 기준 93개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 

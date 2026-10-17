@@ -15,10 +15,15 @@ from algorithms import (
     topological_order,
 )
 from cli_protocol import (
+    BranchResult as BranchResult,
     Command as Command,
-    CommandResult as CommandResult,
+    CommitListResult as CommitListResult,
+    CommitResult as CommitResult,
     DiffResult as DiffResult,
-    GraphResult as GraphResult,
+    InitResult as InitResult,
+    MergeUnchangedResult as MergeUnchangedResult,
+    PathResult as PathResult,
+    Result,
     format_result as format_result,
     parse_command as parse_command,
 )
@@ -57,9 +62,7 @@ def read_text_lines(path: str) -> tuple[str, ...]:
     return tuple(text.split("\n"))
 
 
-def execute_command(
-    repo: Repository, command: Command
-) -> CommandResult | GraphResult | DiffResult:
+def execute_command(repo: Repository, command: Command) -> Result:
     """Connect a validated command to state APIs and immutable graph queries, returning only success data.
 
     All contracted commands are supported; DIFF reads both inputs and computes
@@ -78,8 +81,9 @@ def execute_command(
     if verb == "MERGE":
         branch = repo.head
         node = repo.merge(args[0])
-        values = () if node is None else (node.hash, branch, node.message)
-        return CommandResult(verb, values)
+        if node is None:
+            return MergeUnchangedResult()
+        return CommitResult(node.hash, branch, node.message)
 
     order = creation_order if isinstance(repo, Repository) else None
     if verb == "LOG":
@@ -88,10 +92,10 @@ def execute_command(
                 sort_key = lambda node: (node.timestamp, node.sequence)  # noqa: E731
             else:
                 sort_key = lambda node: (node.author, node.sequence)  # noqa: E731
-            return GraphResult(
+            return CommitListResult(
                 verb, merge_sort(tuple(repo.commits.values()), key=sort_key)
             )
-        return GraphResult(
+        return CommitListResult(
             verb,
             tuple(repo.commits.values())
             if order is not None
@@ -109,25 +113,25 @@ def execute_command(
             rows = search_keywords(
                 repo.commits, repo.keyword_index, args[0], order=order
             )
-        return GraphResult(verb, rows)
+        return CommitListResult(verb, rows)
     if verb == "ANCESTORS":
-        return GraphResult(verb, ancestors(repo.commits, args[0], order=order))
+        return CommitListResult(verb, ancestors(repo.commits, args[0], order=order))
     if verb == "PATH":
-        return GraphResult(verb, path=shortest_path(repo.commits, *args))
+        return PathResult(shortest_path(repo.commits, *args))
     if verb == "INIT":
         repo.init(args[0])
-        return CommandResult(verb, (args[0],))
+        return InitResult(args[0])
     if verb == "BRANCH":
         repo.branch(args[0])
-        return CommandResult(verb, (args[0],))
+        return BranchResult(verb, args[0])
     if verb == "SWITCH":
         repo.switch(args[0])
-        return CommandResult(verb, (args[0],))
+        return BranchResult(verb, args[0])
     if verb == "COMMIT":
         branch = repo.head
         node = repo.commit(args[0])
-        return CommandResult(verb, (node.hash, branch, node.message))
-    return CommandResult(verb)
+        return CommitResult(node.hash, branch, node.message)
+    return None
 
 
 def run_repl(

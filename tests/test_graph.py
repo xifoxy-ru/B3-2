@@ -10,7 +10,14 @@ from types import MappingProxyType
 from unittest.mock import patch
 
 from algorithms import ancestors, creation_order, shortest_path, topological_order
-from cli import GraphResult, execute_command, format_result, parse_command, run_repl
+from cli import (
+    CommitListResult,
+    PathResult,
+    execute_command,
+    format_result,
+    parse_command,
+    run_repl,
+)
 from repository import Commit, ModelError, Repository
 
 T = "2026-10-06T00:00:00.000000Z"
@@ -272,7 +279,8 @@ class Graph(unittest.TestCase):
         before = r.snapshot()
         for source in ("LOG", "ANCESTORS " + d.hash, "PATH " + a.hash + " " + b.hash):
             self.assertIsInstance(
-                execute_command(r, parse_command(source)), GraphResult
+                execute_command(r, parse_command(source)),
+                (CommitListResult, PathResult),
             )
             self.assertIs(r.snapshot(), before)
         self.assertEqual(
@@ -342,11 +350,11 @@ class Graph(unittest.TestCase):
     def test_immutable_results_views_and_exact_unicode_rows(self):
         g = view([("root", (), 1)])
         rows = [g["root"]]
-        result = GraphResult("LOG", rows)
+        result = CommitListResult("LOG", rows)
         rows.clear()
         self.assertEqual(result.commits, (g["root"],))
         path = ["root"]
-        query = GraphResult("PATH", path=path)
+        query = PathResult(path)
         path.append("other")
         self.assertEqual(query.path, ("root",))
         with self.assertRaises(FrozenInstanceError):
@@ -362,10 +370,10 @@ class Graph(unittest.TestCase):
             + ' message="msg root"\n',
         )
         for f in (
-            lambda: GraphResult("MERGE"),
-            lambda: GraphResult("LOG", path=("x",)),
-            lambda: GraphResult("PATH", path=()),
-            lambda: GraphResult("LOG", ("x",)),
+            lambda: CommitListResult("MERGE"),
+            lambda: CommitListResult("PATH"),
+            lambda: PathResult(()),
+            lambda: CommitListResult("LOG", ("x",)),
         ):
             with self.assertRaises(ModelError):
                 f()

@@ -19,7 +19,13 @@ from algorithms import (
     search_author,
     search_keywords,
 )
-from cli import GraphResult, execute_command, format_result, parse_command, run_repl
+from cli import (
+    CommitListResult,
+    execute_command,
+    format_result,
+    parse_command,
+    run_repl,
+)
 from repository import Commit, ModelError, Repository
 
 T = "2026-10-06T00:00:00.000000Z"
@@ -284,14 +290,14 @@ class IndexedSearch(unittest.TestCase):
             with self.assertRaises(ModelError):
                 search_author(commits, authors, value)
         rows = [commits["s1"]]
-        result = GraphResult("SEARCH", rows)
+        result = CommitListResult("SEARCH", rows)
         rows.clear()
         self.assertEqual(result.commits, (commits["s1"],))
         with self.assertRaises(FrozenInstanceError):
             result.verb = "LOG"
         with self.assertRaises(ModelError):
-            GraphResult("SEARCH", path=("s1",))
-        self.assertEqual(format_result(GraphResult("SEARCH")), "No matches\n")
+            CommitListResult("PATH", (commits["s1"],))
+        self.assertEqual(format_result(CommitListResult("SEARCH")), "No matches\n")
 
 
 @dataclass(frozen=True)
