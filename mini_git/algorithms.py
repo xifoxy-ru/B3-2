@@ -224,15 +224,24 @@ def ancestors(
     return order_commits(commits, reached)
 
 
+def _path_to_target(node: str, target: str, following: Mapping[str, str]) -> list[str]:
+    """Build one path iteratively from already selected next hops."""
+    path = [node]
+    while path[-1] != target:
+        path.append(following[path[-1]])
+    return path
+
+
 def shortest_path(
     commits: Mapping[str, Commit], first: str, second: str
 ) -> tuple[str, ...] | None:
-    """Undirected BFS, then minimum full suffix on decreasing-distance edges.
+    """Undirected BFS, then choose next hops on decreasing-distance edges.
 
-    Each node keeps one optimal suffix, not every path. A fixed prefix preserves
-    suffix comparison, even when hash lengths/prefixes differ. O(V+E) graph/BFS
-    work; suffix construction/comparison O(E*L) worst case and O(V*L) space,
-    where L bounds a complete joined path's characters. No all-path enumeration.
+    Only competing candidates build temporary full joined paths. A fixed prefix
+    preserves suffix comparison, even for variable/prefix/Unicode IDs. Graph/BFS
+    work is O(V+E); assembly/comparison is O(E*L) worst case, with O(V+E+L)
+    extra space, where L bounds a complete joined path's characters. No per-node
+    suffix strings, recursion or all-path enumeration are retained.
     """
     validate_text(first)
     validate_text(second)
@@ -258,21 +267,19 @@ def shortest_path(
                 pending.append(neighbor)
     if first not in distances:
         return None
-    suffixes = {second: second}
     following = {}
     for node in levels[1:]:
-        best, next_node = None, None
+        next_node = None
         for neighbor in adjacency[node]:
             if distances[neighbor] == distances[node] - 1:
-                candidate = node + "->" + suffixes[neighbor]
-                if best is None or candidate < best:
-                    best, next_node = candidate, neighbor
-        suffixes[node] = best
+                if next_node is None:
+                    next_node = neighbor
+                elif "->".join(
+                    _path_to_target(neighbor, second, following)
+                ) < "->".join(_path_to_target(next_node, second, following)):
+                    next_node = neighbor
         following[node] = next_node
-    path = [first]
-    while path[-1] != second:
-        path.append(following[path[-1]])
-    return tuple(path)
+    return tuple(_path_to_target(first, second, following))
 
 
 def line_diff(old: Sequence[str], new: Sequence[str]) -> tuple[tuple[str, str], ...]:

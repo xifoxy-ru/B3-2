@@ -207,6 +207,32 @@ class Graph(unittest.TestCase):
         )
         self.assertEqual(shortest_path(g, "s", "t"), oracle(g, "s", "t"))
 
+    def test_long_chain_is_iterative_in_both_directions(self):
+        hashes = tuple(f"node{i}" for i in range(2500))
+        g = view(
+            [(h, (hashes[i - 1],) if i else (), i + 1) for i, h in enumerate(hashes)]
+        )
+        self.assertEqual(shortest_path(g, hashes[0], hashes[-1]), hashes)
+        self.assertEqual(shortest_path(g, hashes[-1], hashes[0]), hashes[::-1])
+
+    def test_embedded_separator_candidates_match_full_path_oracle(self):
+        entries = [
+            ("s", (), 1),
+            ("a->x", ("s",), 2),
+            ("a", ("s",), 3),
+            ("a!", ("s",), 4),
+            ("한", ("s",), 5),
+            ("t", ("a->x", "a", "a!", "한"), 6),
+            ("isolated", (), 7),
+        ]
+        for ordered in (entries, list(reversed(entries))):
+            g = view([(h, tuple(reversed(p)), n) for h, p, n in ordered])
+            for start in g:
+                for end in g:
+                    self.assertEqual(
+                        shortest_path(g, start, end), oracle(g, start, end)
+                    )
+
     def test_exhaustive_64_small_dags_all_1024_pairs(self):
         hashes = ("s", "a", "a!", "t")
         possible = tuple(combinations(range(4), 2))
