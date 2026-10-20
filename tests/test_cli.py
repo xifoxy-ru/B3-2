@@ -8,6 +8,8 @@ from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from unittest.mock import patch
 
+from test_model import full
+
 from mini_git.cli import execute_command, run_repl
 from mini_git.cli_protocol import (
     Command,
@@ -236,7 +238,7 @@ class CLI(unittest.TestCase):
         execute_command(r, parse_command("INIT A"))
         execute_command(r, parse_command("COMMIT root"))
         execute_command(r, parse_command("BRANCH dev"))
-        before = r.snapshot()
+        before = full(r)
         for line, message in [
             ("BRANCH dev", 'Branch already exists: "dev"'),
             ("SWITCH Dev", 'Unknown branch: "Dev"'),
@@ -245,10 +247,10 @@ class CLI(unittest.TestCase):
             with self.assertRaises(ModelError) as caught:
                 execute_command(r, parse_command(line))
             self.assertEqual(str(caught.exception), message)
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
         result = execute_command(r, parse_command("SWITCH main"))
         self.assertEqual(format_result(result), 'Switched to branch: "main"\n')
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
         result = execute_command(r, parse_command("COMMIT next"))
         self.assertEqual(
             (result.hash, result.branch, result.message), (H2, "main", "next")
@@ -262,7 +264,7 @@ class CLI(unittest.TestCase):
             if initialized:
                 r.init("A")
                 r.commit("root")
-            before = r.snapshot()
+            before = full(r)
             for line in lines:
                 command = parse_command(line)
                 expected = (
@@ -276,13 +278,13 @@ class CLI(unittest.TestCase):
                     with self.assertRaises(ModelError) as caught:
                         execute_command(r, command)
                     self.assertEqual(str(caught.exception), expected)
-                    self.assertIs(r.snapshot(), before)
+                    self.assertEqual(full(r), before)
 
     def test_p3_basic_queries_and_failed_lookup_keep_state(self):
         r = Repository(clock=lambda: T)
         r.init("A")
         r.commit("root")
-        before = r.snapshot()
+        before = full(r)
         for line, output in [
             ("PATH " + H1 + " " + H1, "Path: " + H1 + "\n"),
             ("ANCESTORS " + H1, "No ancestors\n"),
@@ -296,10 +298,10 @@ class CLI(unittest.TestCase):
             self.assertEqual(
                 format_result(execute_command(r, parse_command(line))), output
             )
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
         with self.assertRaisesRegex(ModelError, 'Unknown commit: "c000"'):
             execute_command(r, parse_command("PATH c000 " + H1))
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
         self.assertEqual(r.commit("next").hash, H2)
 
     def test_case_sensitive_and_option_shaped_branch_names(self):
@@ -323,13 +325,13 @@ class CLI(unittest.TestCase):
         r.init("A")
         first = execute_command(r, parse_command("COMMIT last"))
         self.assertEqual(first.hash, "cffffffffffffffff")
-        before = r.snapshot()
+        before = full(r)
         code, out, err = self.session(
             'COMMIT ""\nCOMMIT rejected\nSWITCH main\nEXIT\n', r
         )
         self.assertEqual((code, err), (None, "Invalid args\nHash space exhausted\n"))
         self.assertEqual(out.getvalue(), P * 3 + 'Switched to branch: "main"\n' + P)
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
 
     def test_command_result_immutable_detached_and_validated(self):
         args = ["A"]
@@ -392,10 +394,10 @@ class CLI(unittest.TestCase):
 
         r = Repository(clock=clock)
         r.init("A")
-        before = r.snapshot()
+        before = full(r)
         with self.assertRaisesRegex(RuntimeError, "private details"):
             self.session("COMMIT unpublished\nCOMMIT not reached\n", r)
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
         self.assertEqual(r.commit("retry").hash, H1)
 
     def test_read_interrupt_and_internal_faults_propagate_unchanged(self):

@@ -9,6 +9,8 @@ from itertools import combinations, permutations
 from types import MappingProxyType
 from unittest.mock import patch
 
+from test_model import full
+
 from mini_git.algorithms import (
     ancestors,
     creation_order,
@@ -306,13 +308,13 @@ class Graph(unittest.TestCase):
         r.switch("dev")
         b = r.commit("b")
         d = r._create_node("d", (a.hash, b.hash))
-        before = r.snapshot()
+        before = full(r)
         for source in ("LOG", "ANCESTORS " + d.hash, "PATH " + a.hash + " " + b.hash):
             self.assertIsInstance(
                 execute_command(r, parse_command(source)),
                 (CommitListResult, PathResult),
             )
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
         self.assertEqual(
             tuple(c.hash for c in execute_command(r, parse_command("LOG")).commits),
             (root.hash, a.hash, b.hash, d.hash),
@@ -324,9 +326,9 @@ class Graph(unittest.TestCase):
         ):
             with self.assertRaises(ModelError):
                 execute_command(r, parse_command(source))
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
         self.assertEqual(r.commit("next").hash, "c0000000000000005")
-        self.assertEqual(before.next_sequence, 5)
+        self.assertEqual(before[-1], 5)
 
     def test_normal_generated_branches_merges_and_induced_subsets(self):
         for seed in range(8):
@@ -351,7 +353,7 @@ class Graph(unittest.TestCase):
                     creation_order(graph, subset), topological_order(graph, subset)
                 )
             expected_ancestors = {h: ancestors(graph, h) for h in hashes}
-            before = repo.snapshot()
+            before = full(repo)
             with (
                 patch(
                     "mini_git.algorithms.topological_order",
@@ -378,7 +380,7 @@ class Graph(unittest.TestCase):
                         execute_command(repo, parse_command(source)).commits,
                         creation_order(graph, subset),
                     )
-            self.assertIs(repo.snapshot(), before)
+            self.assertEqual(full(repo), before)
 
     def test_immutable_results_views_and_exact_unicode_rows(self):
         g = view([("root", (), 1)])

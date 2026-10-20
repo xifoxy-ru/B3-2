@@ -13,8 +13,6 @@ from mini_git.repository import (
     Commit,
     ModelError,
     Repository,
-    _readonly,
-    _seal_owned,
 )
 
 T = datetime(2026, 10, 6, 1, 2, 3, 456, timezone.utc)
@@ -29,11 +27,11 @@ H1, H2, H3, H4 = (
 
 def full(repo):
     """Detach every observable field for rejection comparisons and explicit oracles."""
-    return snapshot_values(repo.snapshot())
+    return snapshot_values(repo)
 
 
 def snapshot_values(s):
-    """Detach all fields of a retained snapshot, including nested node metadata."""
+    """Detach current fields, including postings and immutable node metadata."""
     return (
         s.user,
         s.head,
@@ -42,8 +40,8 @@ def snapshot_values(s):
             key: (c.hash, c.message, c.author, c.timestamp, c.parents, c.sequence)
             for key, c in s.commits.items()
         },
-        dict(s.keyword_index),
-        dict(s.author_index),
+        {k: frozenset(v) for k, v in s.keyword_index.items()},
+        {k: frozenset(v) for k, v in s.author_index.items()},
         s.next_sequence,
     )
 
@@ -114,7 +112,7 @@ class ModelTests(unittest.TestCase):
     def test_divergent_branches_and_case_sensitive_names(self):
         r = self.repo()
         root = r.commit("root")
-        old_snapshot = r.snapshot()
+        old_values = full(r)
         for branch in ("Feature", "feature", "--author=x"):
             r.branch(branch)
         r.switch("Feature")
@@ -128,10 +126,10 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(feature.parents, (H1,))
         self.assertEqual(main.parents, (H1,))
         self.assertEqual(r.commits[H1].parents, ())
-        self.assertEqual(root, old_snapshot.commits[H1])
-        self.assertEqual(dict(old_snapshot.branches), {"main": H1})
-        self.assertEqual(set(old_snapshot.commits), {H1})
-        self.assertEqual(old_snapshot.commits[H1].parents, ())
+        self.assertEqual(root, r.commits[H1])
+        self.assertEqual(old_values[2], {"main": H1})
+        self.assertEqual(set(old_values[3]), {H1})
+        self.assertEqual(old_values[3][H1][4], ())
         before = full(r)
         r.switch("main")
         self.assertEqual(full(r), before)
@@ -172,69 +170,39 @@ class ModelTests(unittest.TestCase):
         )
         self.assertEqual(r.commit("good").hash, H2)
 
-    def test_immutable_commit_parent_copy_and_public_snapshot_alias_resistance(self):
-        original = ["p"]
-        c = Commit("fixture", "m", "A", TS, original, 1)
-        original.append("q")
-        self.assertEqual(c.parents, ("p",))
-        with self.assertRaises(FrozenInstanceError):
-            c.message = "changed"
-        with self.assertRaises(TypeError):
-            c.parents[0] = "changed"
-        r = self.repo()
-        r.commit("token")
-        before = full(r)
-        for mapping in (
-            r.branches,
-            r.commits,
-            r.keyword_index,
-            r.author_index,
-        ):
-            with self.assertRaises(TypeError):
-                mapping["corrupt"] = "value"
-        for frozen in (
-            r.keyword_index["token"],
-            r.author_index["Alice"],
-        ):
-            with self.assertRaises(AttributeError):
-                frozen.add("corrupt")
-        with self.assertRaises(FrozenInstanceError):
-            r.snapshot().user = "Bob"
-        with self.assertRaises(FrozenInstanceError):
-            r.commits[H1].author = "Bob"
-        self.assertEqual(full(r), before)
-
-    def test_readonly_detaches_external_mapping(self):
-        supplied = {"tip": H1, "posting": frozenset({H1})}
-        sealed = _readonly(supplied)
-        supplied["tip"] = H2
-        supplied["posting"] = frozenset({H2})
+    def test_immutable_commit_and_live_repository_collections(self):
+        supplied = ["p"]
+        node = Commit("fixture", "m", "A", TS, supplied, 1)
         supplied.clear()
-        self.assertEqual(dict(sealed), {"tip": H1, "posting": frozenset({H1})})
+        self.assertEqual(node.parents, ("p",))
+        with self.assertRaises(FrozenInstanceError):
+            node.message = "changed"
         with self.assertRaises(TypeError):
-            sealed["tip"] = H3
-
-    def test_retained_complete_snapshots_survive_all_transitions(self):
+            node.parents[0] = "changed"
         r = self.repo()
-        retained = []
-        operations = (
-            lambda: r.commit("seed token"),
-            lambda: r.branch("feature"),
-            lambda: r.commit("main token"),
-            lambda: r.switch("feature"),
-            lambda: r.commit("feature token"),
-            lambda: r.merge("main"),
-            lambda: r.branch("merged"),
-            lambda: r.switch("main"),
-            lambda: r.commit("later token"),
-        )
-        for operation in operations:
-            retained.append((r.snapshot(), full(r)))
-            operation()
-            for snapshot, expected in retained:
-                self.assertEqual(snapshot_values(snapshot), expected)
+        first = r.commit("token")
+        branches, commits = r.branches, r.commits
+        keywords, authors = r.keyword_index, r.author_index
+        posting, author_posting = keywords["token"], authors["Alice"]
+        detached = full(r)
+        r.branch("other")
+        r.switch("other")
+        second = r.commit("token new")
+        self.assertIs(r.branches, branches)
+        self.assertIs(r.commits, commits)
+        self.assertIs(r.keyword_index, keywords)
+        self.assertIs(r.author_index, authors)
+        self.assertIs(keywords["token"], posting)
+        self.assertIs(authors["Alice"], author_posting)
+        self.assertEqual(posting, {first.hash, second.hash})
+        self.assertEqual(author_posting, {first.hash, second.hash})
+        self.assertEqual(branches, {"main": first.hash, "other": second.hash})
+        self.assertEqual(detached[2], {"main": first.hash})
+        self.assertEqual(detached[4], {"token": frozenset({first.hash})})
+        with self.assertRaises(FrozenInstanceError):
+            commits[first.hash].author = "Bob"
 
-    def test_partial_sealing_failure_preserves_commit_and_merge_state(self):
+    def test_preparation_token_failure_preserves_commit_and_merge_state(self):
         for merging in (False, True):
             with self.subTest(merging=merging):
                 r = self.repo()
@@ -244,37 +212,21 @@ class ModelTests(unittest.TestCase):
                 r.switch("other")
                 r.commit("other")
                 r.switch("main")
-                before, expected = r.snapshot(), full(r)
                 operation = (
                     (lambda: r.merge("other"))
                     if merging
                     else (lambda: r.commit("new token"))
                 )
-
-                def fail_on_postings(values):
-
-                    if any(
-                        isinstance(value, frozenset) and value
-                        for value in values.values()
-                    ):
-                        raise RuntimeError("sealing broke")
-                    return _seal_owned(values)
-
                 with patch(
-                    "mini_git.repository._seal_owned", side_effect=fail_on_postings
+                    "mini_git.repository.message_tokens",
+                    side_effect=RuntimeError("tokens broke"),
                 ):
-                    with self.assertRaisesRegex(RuntimeError, "sealing broke"):
-                        operation()
-                self.assertIs(r.snapshot(), before)
-                self.assertEqual(full(r), expected)
-                self.assertEqual(snapshot_values(before), expected)
+                    self.reject(r, "tokens broke", operation, exception=RuntimeError)
                 node = operation()
                 self.assertEqual(
                     (node.hash, node.sequence, r.next_sequence), (H4, 4, 5)
                 )
                 self.assertEqual(node.parents, (H2, H3) if merging else (H2,))
-                self.assertEqual(snapshot_values(before), expected)
-                self.assertEqual(r.commit("next").sequence, 5)
 
     def test_exact_author_postings_and_token_punctuation(self):
         for author in ("Alice", "alice", " Alice ", "한 글"):

@@ -1,7 +1,7 @@
 """Pure graph, indexed search, stable sorting and logical-line diff algorithms."""
 
 from collections import deque
-from typing import Callable, Mapping, Sequence
+from typing import AbstractSet, Callable, Mapping, Sequence
 
 from .repository import Commit, ModelError, message_tokens, quote, validate_text
 
@@ -40,7 +40,7 @@ def _heap_pop(heap: list[tuple[int, str]]) -> tuple[int, str]:
 
 def topological_order(
     commits: Mapping[str, Commit],
-    candidates: Sequence[str] | frozenset[str] | None = None,
+    candidates: Sequence[str] | AbstractSet[str] | None = None,
 ) -> tuple[Commit, ...]:
     """Kahn order on the induced view, selecting the lowest available sequence.
 
@@ -108,7 +108,7 @@ def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list
 
 
 def creation_order(
-    commits: Mapping[str, Commit], candidates: Sequence[str] | frozenset[str]
+    commits: Mapping[str, Commit], candidates: Sequence[str] | AbstractSet[str]
 ) -> tuple[Commit, ...]:
     """Order only selected normal Repository nodes by increasing creation sequence.
 
@@ -145,7 +145,7 @@ def insertion_sort(values: Sequence, *, key: Callable = lambda value: value) -> 
 
 def search_keywords(
     commits: Mapping[str, Commit],
-    keyword_index: Mapping[str, frozenset[str]],
+    keyword_index: Mapping[str, AbstractSet[str]],
     query: str,
     *,
     order: Callable | None = None,
@@ -178,7 +178,7 @@ def search_keywords(
 
 def search_author(
     commits: Mapping[str, Commit],
-    author_index: Mapping[str, frozenset[str]],
+    author_index: Mapping[str, AbstractSet[str]],
     author: str,
     *,
     order: Callable | None = None,

@@ -14,7 +14,7 @@ python3 main.py
 
 - `main.py`: 실행 진입점.
 - `mini_git/__init__.py`: 부수 효과나 재export가 없는 최소 패키지 표시.
-- `mini_git/repository.py`: 불변 `Commit`, `RepositorySnapshot`, 원자적 상태를 소유하는 `Repository`와 모델 검증 helper.
+- `mini_git/repository.py`: 불변 `Commit`, live mutable 상태를 소유하는 `Repository`와 모델 검증 helper.
 - `mini_git/algorithms.py`: 파일 I/O 없는 그래프·검색·정렬·논리 줄 비교 함수.
 - `mini_git/cli_protocol.py`: 고정 명령 규칙표·파서·불변 결과형·포매터.
 - `mini_git/cli.py`: 명령 실행기·파일 읽기·REPL.
@@ -23,7 +23,7 @@ python3 main.py
 
 `main`, `mini_git.repository`, `mini_git.algorithms`, `mini_git.cli_protocol`, `mini_git.cli`나 측정 도구 import는 입력·출력·REPL 시작 없이 조용히 끝난다. 공개 API는 해당 모듈에서 직접 import한다. 예를 들어 `from mini_git.repository import Repository`, `from mini_git.algorithms import merge_sort`, `from mini_git.cli_protocol import parse_command, format_result`, `from mini_git.cli import run_repl`을 사용한다. `mini_git.cli_protocol`의 명령·결과 자료형과 파서·포매터는 정의된 모듈 이름으로 pickle에 기록된다. 이전 루트 모듈(`repository`, `algorithms`, `cli_protocol`, `cli`)의 import 경로나 pickle 전역 이름의 호환성·마이그레이션은 보장하지 않는다. 호환용 shim 없이 새 pickle은 `mini_git.*` 정의 경로를 사용한다. 실행에 필요한 일반 import 이름은 `mini_git.cli`에서 우연히 접근 가능할 수 있다. `main`은 호환성 재export 모듈이 아니다. 모델 함수는 성공 데이터를 반환하고 포매터가 문자열을 만들며 `run_repl`이 stdin/stdout/stderr를 맡는다. 정상 종료는 `None`을 반환하고 KeyboardInterrupt와 예상하지 못한 오류는 호출자에게 전달한다. 실행 진입점 `main`이 진단과 프로세스 종료 코드를 맡는다.
 
-## 커밋, 브랜치와 실패 원자성
+## 커밋, 브랜치와 생성 준비
 
 커밋은 `hash`, `message`, `author`, UTC `timestamp`, 순서 있는 `parents`, 생성 `sequence`를 담는 불변 노드다. ID는 세션마다 `c0000000000000001`부터 증가하는 `c` + 16자리 소문자 hexadecimal이며 최대값은 `cffffffffffffffff`다. 세션 사이 같은 ID는 가능하다. timestamp는 `YYYY-MM-DDTHH:MM:SS.ffffffZ`이고 시계가 같거나 뒤로 가도 생성 sequence로 동률을 구분한다.
 
@@ -31,7 +31,7 @@ python3 main.py
 
 새 노드는 기존의 서로 다른 부모만 참조하며 기존 노드/edge를 바꾸지 않는다. 새 노드에서 이미 있는 노드로만 부모 연결을 추가하므로 cycle이 생길 수 없고 DAG를 유지한다. 병합은 두 부모를 가지지만 탐색 함수 자체는 부모 수를 두 개로 제한하지 않는다.
 
-모델은 새 mappings·postings·Commit.parents와 다음 allocator 값을 먼저 구성한 뒤 상태 참조를 한 번 바꿔 함께 공개한다. 검증 오류나 공개 전 clock/생성 실패에서는 사용자·HEAD·브랜치·모든 커밋 필드·부모/자식 관계·두 역색인·다음 ID가 보존된다. 성공 no-op과 읽기 조회도 이 상태 전체를 바꾸지 않는다. 단, 모델이 성공 공개된 뒤 stdout 쓰기에 실패하면 이미 만들어진 커밋을 되돌리는 출력 트랜잭션은 제공하지 않는다.
+모델은 입력·부모·초기화·용량 검사, clock·Commit·메시지 token 준비를 마친 뒤 live mappings와 set postings를 갱신한다. 이 준비 단계의 실패와 정상 거부는 사용자·HEAD·브랜치·모든 커밋 필드·두 역색인·다음 ID를 보존한다. 성공 no-op과 읽기 조회도 상태 전체를 바꾸지 않는다. 갱신 도중 임의 할당 실패나 비동기 중단에 대한 rollback은 제공하지 않는다. 생성 성공 뒤 stdout 쓰기 실패도 커밋을 되돌리지 않는다.
 
 ## 입력 문법과 명령
 
@@ -183,7 +183,16 @@ SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. 정상 R
 
 ### 상태 생성 비용
 
-hash→commit 조회가 평균 hash lookup이어도 COMMIT/MERGE 전체를 상수 시간으로 볼 수 없다. 원자적 공개를 위해 commits mapping, branches, keyword/author mappings를 복사한다. 노드 수 N, 브랜치 수 B, 서로 다른 keyword 수 K, author 수 U이면 mapping 복사만 `O(N+B+K+U)`이고 메시지 token postings와 author posting 복사 비용이 더해진다. 메시지 split/lower/hash, 부모·문자열 validation과 출력도 별도다. COMMIT/MERGE는 새로 만든 네 private dict의 변경을 모두 끝낸 뒤 소유권 seal로 감싸므로 공개 시 mapping을 다시 복사하지 않는다. 외부 입력을 받는 defensive helper는 복사를 유지하며 기존 불변 노드와 바뀌지 않은 postings는 공유한다. 모든 seal과 snapshot 생성이 성공한 뒤 상태를 한 번 공개하므로 중간 실패는 기존 snapshot과 다음 ID를 보존한다. BRANCH도 B개 tip mapping을 복사하고 SWITCH는 참조를 교체한다. 이 설계는 전체 생성 비용 대신 실패 전후 안정된 상태와 단일 공개를 선택한다.
+hash→commit 조회는 평균 hash lookup이다. 저장소는 live mutable dict와 set postings를 직접 소유한다. COMMIT/MERGE는 전체 mapping이나 기존 posting을 복사하지 않고 새 hash를 add한다. 메시지 split/lower/hash, 부모·문자열 validation과 새 token 수에 비례하는 비용은 남는다. BRANCH는 tip 하나를 추가하고 SWITCH는 HEAD를 변경한다. Commit과 parents는 불변이다.
+
+| 모델 API | 현재 계약 |
+| --- | --- |
+| user/head/branches/commits/keyword_index/author_index/next_sequence | 직접 접근 가능한 현재 상태; mapping과 posting 별칭은 이후 변경을 관찰한다. 호출자는 저장소 소유 값을 직접 변경하지 않아야 한다. |
+| RepositorySnapshot / snapshot() | 제거됨; 시점별 불변 snapshot API나 호환 shim은 제공하지 않는다. 저장소를 저장해 두던 호출자는 필요한 값을 직접 분리해야 한다. |
+| 생성 실패 | 입력·부모·초기화·용량 검사와 clock/Commit/token 준비를 모든 저장소 쓰기보다 먼저 수행한다. 이 단계의 실패와 정상 거부는 상태 및 다음 ID를 보존한다. |
+| 생성 중 내부 실패 | in-place update 중 임의 메모리 할당 실패·비동기 중단의 rollback 또는 동시 접근 안전성은 보장하지 않는다. |
+
+기존 snapshot 클래스 import/pickle 및 _state/_readonly/_seal_owned 내부 접근은 더 이상 지원하지 않는다. Repository 인스턴스의 pickle 호환성은 제공하지 않는다. 모듈 import는 저장소를 생성하거나 입력을 읽지 않는다.
 
 ## 개발 도구
 
@@ -208,7 +217,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 loader 기준 93개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 loader 기준 98개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 

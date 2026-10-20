@@ -1,11 +1,10 @@
-"""Immutable metadata model and atomic repository state publication."""
+"""Immutable commit metadata with live mutable repository storage."""
 
 import json
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from types import MappingProxyType
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Sequence
 
 MAX_SEQUENCE = (1 << 64) - 1
 
@@ -60,33 +59,6 @@ class Commit:
         object.__setattr__(self, "parents", parents)
 
 
-@dataclass(frozen=True, slots=True)
-class RepositorySnapshot:
-    """Read-only point-in-time state; nested mappings and collections are immutable."""
-
-    user: str | None
-    head: str | None
-    branches: Mapping[str, str | None]
-    commits: Mapping[str, Commit]
-    keyword_index: Mapping[str, frozenset[str]]
-    author_index: Mapping[str, frozenset[str]]
-    next_sequence: int
-
-
-def _readonly(values: dict) -> Mapping:
-    """Defensively detach caller-owned mappings before read-only publication."""
-    return MappingProxyType(dict(values))
-
-
-def _seal_owned(values: dict) -> Mapping:
-    """Seal an exclusively owned dict without copying; private publication only.
-
-    The caller must finish all mutations first, retain no escaping mutable
-    alias, and store only immutable values. Never use for caller-owned inputs.
-    """
-    return MappingProxyType(values)
-
-
 def _utc_now() -> datetime:
     """Default clock dependency; called only during a successful creation attempt."""
     return datetime.now(timezone.utc)
@@ -105,12 +77,12 @@ def _timestamp(clock_value: datetime) -> str:
 
 
 class Repository:
-    """Own symbolic HEAD, tips, nodes, graph and postings as one atomic state.
+    """Own live mutable maps and scalar fields for one in-memory session.
 
-    Public model API: init, branch, switch, commit, snapshot and read-only state
-    properties and merge. The private _create_node path publishes merge parents.
-    Only new-to-existing edges are published, so no cycle can be introduced.
-    Clock/start injection is a constructor dependency, never a CLI option.
+    Retained mappings and postings observe later updates; callers must treat
+    them as repository-owned. Commit nodes remain immutable. Validation, clock
+    and token preparation precede writes. In-place allocation or asynchronous
+    failures during updates do not promise rollback or thread safety.
     """
 
     def __init__(
@@ -124,89 +96,52 @@ class Repository:
         if clock is not None and not callable(clock):
             raise ModelError("Invalid args")
         self._clock = _utc_now if clock is None else clock
-        self._state = RepositorySnapshot(
-            user=None,
-            head=None,
-            branches=_readonly({}),
-            commits=_readonly({}),
-            keyword_index=_readonly({}),
-            author_index=_readonly({}),
-            next_sequence=allocator_start,
-        )
-
-    def snapshot(self) -> RepositorySnapshot:
-        """Return an immutable snapshot that stays stable across future transitions."""
-        return self._state
-
-    @property
-    def user(self) -> str | None:
-        return self._state.user
-
-    @property
-    def head(self) -> str | None:
-        return self._state.head
-
-    @property
-    def branches(self) -> Mapping[str, str | None]:
-        return self._state.branches
-
-    @property
-    def commits(self) -> Mapping[str, Commit]:
-        return self._state.commits
-
-    @property
-    def keyword_index(self) -> Mapping[str, frozenset[str]]:
-        return self._state.keyword_index
-
-    @property
-    def author_index(self) -> Mapping[str, frozenset[str]]:
-        return self._state.author_index
-
-    @property
-    def next_sequence(self) -> int:
-        return self._state.next_sequence
+        self.user: str | None = None
+        self.head: str | None = None
+        self.branches: dict[str, str | None] = {}
+        self.commits: dict[str, Commit] = {}
+        self.keyword_index: dict[str, set[str]] = {}
+        self.author_index: dict[str, set[str]] = {}
+        self.next_sequence = allocator_start
 
     def _require_init(self) -> None:
-        if self._state.user is None:
+        if self.user is None:
             raise ModelError("Repository not initialized")
 
     def init(self, user: str) -> None:
         """Create unborn main and set the one session user after value validation."""
         validate_text(user)
-        if self._state.user is not None:
+        if self.user is not None:
             raise ModelError("Repository already initialized")
-        self._state = replace(
-            self._state, user=user, head="main", branches=_readonly({"main": None})
-        )
+        self.user = user
+        self.head = "main"
+        self.branches["main"] = None
 
     def branch(self, name: str) -> None:
         """Copy the current tip; duplicate-name rejection precedes unborn rejection."""
         validate_text(name)
         self._require_init()
-        state = self._state
-        if name in state.branches:
+        if name in self.branches:
             raise ModelError("Branch already exists: " + quote(name))
-        tip = state.branches[state.head]
+        tip = self.branches[self.head]
         if tip is None:
             raise ModelError("No commits yet")
-        branches = dict(state.branches)
-        branches[name] = tip
-        self._state = replace(state, branches=_seal_owned(branches))
+        self.branches[name] = tip
 
     def switch(self, name: str) -> None:
         """Move symbolic HEAD by exact name; switching to current HEAD is a no-op."""
         validate_text(name)
         self._require_init()
-        if name not in self._state.branches:
+        if name not in self.branches:
             raise ModelError("Unknown branch: " + quote(name))
-        if name != self._state.head:
-            self._state = replace(self._state, head=name)
+        if name != self.head:
+            self.head = name
 
     def commit(self, message: str) -> Commit:
         """Create a root on unborn main, otherwise a child of the current tip."""
         validate_text(message)
         self._require_init()
-        tip = self._state.branches[self._state.head]
+        tip = self.branches[self.head]
         return self._create_node(message, () if tip is None else (tip,))
 
     def merge(self, target: str) -> Commit | None:
@@ -214,24 +149,23 @@ class Repository:
 
         Check existence then unborn tips before no-op; distinct tips always
         create a new node, including ancestor relationships (no fast-forward).
-        Reuse the fault-atomic indexed publication path and session author.
+        Reuse indexed creation with preparation before writes and session author.
         """
         validate_text(target)
         self._require_init()
-        state = self._state
-        if target not in state.branches:
+        if target not in self.branches:
             raise ModelError("Unknown branch: " + quote(target))
-        current_tip = state.branches[state.head]
-        target_tip = state.branches[target]
+        current_tip = self.branches[self.head]
+        target_tip = self.branches[target]
         if current_tip is None or target_tip is None:
             raise ModelError("No commits yet")
-        if target == state.head or target_tip == current_tip:
+        if target == self.head or target_tip == current_tip:
             return None
-        message = "Merge branch " + quote(target) + " into " + quote(state.head)
+        message = "Merge branch " + quote(target) + " into " + quote(self.head)
         return self._create_node(message, (current_tip, target_tip))
 
     def _create_node(self, message: str, parents: Sequence[str]) -> Commit:
-        """Validate ordered existing distinct parents, stage all data, publish once.
+        """Validate parents and prepare fallible inputs before in-place updates.
 
         This internal general constructor is not a fixture mutation API. It uses
         the current user, normal allocator and clock, advances the current tip,
@@ -244,41 +178,29 @@ class Repository:
         for parent in parent_ids:
             validate_text(parent)
         self._require_init()
-        state = self._state
         seen = set()
         for parent in parent_ids:
             if parent in seen:
                 raise ModelError("Invalid args")
-            if parent not in state.commits:
+            if parent not in self.commits:
                 raise ModelError("Unknown commit: " + quote(parent))
             seen.add(parent)
-        if state.next_sequence > MAX_SEQUENCE:
+        if self.next_sequence > MAX_SEQUENCE:
             raise ModelError("Hash space exhausted")
-        sequence = state.next_sequence
+        sequence = self.next_sequence
         node = Commit(
             f"c{sequence:016x}",
             message,
-            state.user,
+            self.user,
             _timestamp(self._clock()),
             parent_ids,
             sequence,
         )
-        commits, branches = dict(state.commits), dict(state.branches)
-        keywords, authors = dict(state.keyword_index), dict(state.author_index)
-        commits[node.hash] = node
-        branches[state.head] = node.hash
-        for token in message_tokens(message):
-            keywords[token] = keywords.get(token, frozenset()) | {node.hash}
-        authors[state.user] = authors.get(state.user, frozenset()) | {node.hash}
-
-        staged = RepositorySnapshot(
-            user=state.user,
-            head=state.head,
-            branches=_seal_owned(branches),
-            commits=_seal_owned(commits),
-            keyword_index=_seal_owned(keywords),
-            author_index=_seal_owned(authors),
-            next_sequence=sequence + 1,
-        )
-        self._state = staged
+        tokens = message_tokens(message)
+        self.commits[node.hash] = node
+        self.branches[self.head] = node.hash
+        for token in tokens:
+            self.keyword_index.setdefault(token, set()).add(node.hash)
+        self.author_index.setdefault(self.user, set()).add(node.hash)
+        self.next_sequence = sequence + 1
         return node

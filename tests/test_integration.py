@@ -30,7 +30,7 @@ def commit_row(identifier, timestamp, message):
 
 
 def full_state(repo):
-    state = repo.snapshot()
+    state = repo
     return (
         state.user,
         state.head,
@@ -39,8 +39,8 @@ def full_state(repo):
             h: (c.hash, c.message, c.author, c.timestamp, c.parents, c.sequence)
             for h, c in state.commits.items()
         },
-        dict(state.keyword_index),
-        dict(state.author_index),
+        {k: frozenset(v) for k, v in state.keyword_index.items()},
+        {k: frozenset(v) for k, v in state.author_index.items()},
         state.next_sequence,
     )
 
@@ -172,11 +172,10 @@ class IntegratedWorkflows(unittest.TestCase):
             return execute_command(repo, parse_command(source))
 
         for source in ("LOG", 'COMMIT ""', "missing"):
-            before = repo.snapshot(), full_state(repo)
+            before = full_state(repo)
             with self.assertRaises(ModelError):
                 perform(source)
-            self.assertIs(repo.snapshot(), before[0])
-            self.assertEqual(full_state(repo), before[1])
+            self.assertEqual(full_state(repo), before)
         perform('INIT "한 글"')
         before = full_state(repo)
         with self.assertRaisesRegex(ModelError, "No commits yet"):
@@ -196,11 +195,10 @@ class IntegratedWorkflows(unittest.TestCase):
             "LOG --sort-by=DATE",
             "MERGE missing",
         ):
-            before = repo.snapshot(), full_state(repo)
+            before = full_state(repo)
             with self.assertRaises(ModelError):
                 perform(source)
-            self.assertIs(repo.snapshot(), before[0])
-            self.assertEqual(full_state(repo), before[1])
+            self.assertEqual(full_state(repo), before)
         for source in (
             "SWITCH main",
             "MERGE main",
@@ -210,10 +208,9 @@ class IntegratedWorkflows(unittest.TestCase):
             "SEARCH LOGIN",
             'SEARCH --author="한 글"',
         ):
-            before = repo.snapshot(), full_state(repo)
+            before = full_state(repo)
             perform(source)
-            self.assertIs(repo.snapshot(), before[0])
-            self.assertEqual(full_state(repo), before[1])
+            self.assertEqual(full_state(repo), before)
         perform('COMMIT "continue login"')
         self.assertEqual(
             (repo.branches["main"], repo.next_sequence, repo.commits[h3].parents),

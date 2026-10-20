@@ -7,6 +7,8 @@ import sys
 import unittest
 from dataclasses import FrozenInstanceError, fields
 
+from test_model import full
+
 from mini_git import cli, cli_protocol
 
 
@@ -152,10 +154,10 @@ class SemanticResults(unittest.TestCase):
         repo = Repository()
         repo.init("A")
         repo.commit("seed")
-        before = repo.snapshot()
+        before = full(repo)
         result = cli.execute_command(repo, cli_protocol.Command("MERGE", ["main"]))
         self.assertIsInstance(result, cli_protocol.MergeUnchangedResult)
-        self.assertIs(repo.snapshot(), before)
+        self.assertEqual(full(repo), before)
         self.assertEqual(cli_protocol.format_result(result), "Already up to date\n")
         for verb in ("EXIT", "QUIT"):
             self.assertIsNone(cli.execute_command(repo, cli_protocol.Command(verb)))

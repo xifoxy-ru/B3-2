@@ -12,6 +12,8 @@ from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
+from test_model import full
+
 from mini_git.algorithms import (
     creation_order,
     insertion_sort,
@@ -155,19 +157,6 @@ class IndexedSearch(unittest.TestCase):
     def test_normal_candidate_order_no_kahn_or_store_scan(self):
         commits, keywords, authors = fixtures()
 
-        class NormalView(Repository):
-            @property
-            def commits(self):
-                return self.query_view
-
-            @property
-            def keyword_index(self):
-                return keywords
-
-            @property
-            def author_index(self):
-                return authors
-
         for hidden_count in (0, 10000):
             data = dict(commits)
             data.update(
@@ -176,7 +165,9 @@ class IndexedSearch(unittest.TestCase):
                     for i in range(hidden_count)
                 }
             )
-            repo = NormalView()
+            repo = Repository()
+            repo.keyword_index = keywords
+            repo.author_index = authors
             repo.init("A")
             with patch(
                 "mini_git.algorithms.topological_order",
@@ -188,14 +179,14 @@ class IndexedSearch(unittest.TestCase):
                     ("SEARCH missing", (), ()),
                     ("SEARCH --author=Nobody", (), ()),
                 ]:
-                    repo.query_view = NoScan(data, frozenset(allowed))
+                    repo.commits = NoScan(data, frozenset(allowed))
                     self.assertEqual(
                         ids(execute_command(repo, parse_command(line)).commits),
                         expected,
                     )
-                    self.assertEqual(set(repo.query_view.lookups), set(allowed))
+                    self.assertEqual(set(repo.commits.lookups), set(allowed))
 
-                    self.assertLessEqual(len(repo.query_view.lookups), len(allowed))
+                    self.assertLessEqual(len(repo.commits.lookups), len(allowed))
             direct = NoScan(data, frozenset(("s2", "s3")))
             self.assertEqual(
                 ids(search_keywords(direct, keywords, "payment", order=creation_order)),
@@ -263,7 +254,7 @@ class IndexedSearch(unittest.TestCase):
         self.assertEqual(
             dict(r.author_index), {"A": frozenset((a.hash, b.hash, c.hash, d.hash))}
         )
-        before = r.snapshot()
+        before = full(r)
         self.assertEqual(
             ids(search_keywords(r.commits, r.keyword_index, "y x")), (a.hash, d.hash)
         )
@@ -275,11 +266,8 @@ class IndexedSearch(unittest.TestCase):
             "LOG --sort-by=author",
         ]:
             execute_command(r, parse_command(line))
-            self.assertIs(r.snapshot(), before)
-        with self.assertRaises(TypeError):
-            r.keyword_index["x"] = frozenset()
-        with self.assertRaises(AttributeError):
-            r.keyword_index["x"].add("new")
+            self.assertEqual(full(r), before)
+        self.assertIsInstance(r.keyword_index["x"], set)
         self.assertEqual(r.commit("next").sequence, 5)
 
     def test_invalid_query_api_and_detached_immutable_search_result(self):
@@ -394,7 +382,7 @@ class StableSort(unittest.TestCase):
         b = r.commit("child")
         r.switch("other")
         c = r.commit("branch")
-        before = r.snapshot()
+        before = full(r)
         self.assertEqual(
             ids(execute_command(r, parse_command("LOG --sort-by=date")).commits),
             (b.hash, c.hash, a.hash),
@@ -403,7 +391,7 @@ class StableSort(unittest.TestCase):
             ids(execute_command(r, parse_command("LOG --sort-by=author")).commits),
             (a.hash, b.hash, c.hash),
         )
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
 
 
 class IntegratedP4(unittest.TestCase):
@@ -420,7 +408,7 @@ class IntegratedP4(unittest.TestCase):
                 execute_command(r, parse_command(source))
             self.assertEqual(str(caught.exception), expected)
         r.init("A")
-        before = r.snapshot()
+        before = full(r)
         for source, expected in [
             ("SEARCH x", "No matches\n"),
             ("SEARCH --author=A", "No matches\n"),
@@ -430,7 +418,7 @@ class IntegratedP4(unittest.TestCase):
             self.assertEqual(
                 format_result(execute_command(r, parse_command(source))), expected
             )
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
         self.assertEqual(r.commit("next").sequence, 1)
 
     def test_exact_unicode_query_transcript_and_next_commit(self):
@@ -490,7 +478,7 @@ class LiteralIndexedSearch(unittest.TestCase):
         repo.init("Alice")
         first = repo.commit("--fix --author=Bob -- PAYMENT login")
         second = repo.commit("--fix payment")
-        before = repo.snapshot()
+        before = full(repo)
         for query, expected in (
             ("--fix", (first.hash, second.hash)),
             ("--author=Bob", (first.hash,)),
@@ -504,7 +492,7 @@ class LiteralIndexedSearch(unittest.TestCase):
                 )
                 self.assertIsInstance(result, CommitListResult)
                 self.assertEqual(ids(result.commits), expected)
-                self.assertIs(repo.snapshot(), before)
+                self.assertEqual(full(repo), before)
         self.assertEqual(
             ids(execute_command(repo, parse_command("SEARCH --author=Bob")).commits),
             (),

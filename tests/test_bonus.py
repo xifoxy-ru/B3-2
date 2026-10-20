@@ -7,13 +7,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
-from types import MappingProxyType
 from unittest.mock import patch
+
+from test_model import full
 
 from mini_git.algorithms import line_diff
 from mini_git.cli import execute_command, read_text_lines, run_repl
@@ -41,7 +42,7 @@ class Merge(unittest.TestCase):
         f = r.commit("feature")
         r.switch("main")
         old_nodes = dict(r.commits)
-        before = r.snapshot()
+        before = full(r)
         result = execute_command(r, parse_command("MERGE feature"))
         node = r.commits[result.hash]
         self.assertEqual(
@@ -109,7 +110,7 @@ class Merge(unittest.TestCase):
             ),
             (node.hash,),
         )
-        self.assertEqual(before.next_sequence, 4)
+        self.assertEqual(before[-1], 4)
         self.assertEqual(r.commit("after").sequence, 5)
 
     def test_ancestor_relationship_always_two_ordered_parents(self):
@@ -121,28 +122,28 @@ class Merge(unittest.TestCase):
             b = r.commit("b")
             if not target_is_ancestor:
                 r.switch("other")
-            before = r.snapshot()
+            before = full(r)
             node = r.merge("other" if target_is_ancestor else "main")
             self.assertEqual(
                 node.parents,
                 (b.hash, a.hash) if target_is_ancestor else (a.hash, b.hash),
             )
             self.assertEqual(node.sequence, 3)
-            self.assertEqual(before.next_sequence, 3)
+            self.assertEqual(before[-1], 3)
 
     def test_same_branch_same_tip_noop_before_capacity_clock(self):
         r = Repository(allocator_start=MAX_SEQUENCE, clock=lambda: NOW)
         r.init("A")
         r.commit("last")
         r.branch("same")
-        before = r.snapshot()
+        before = full(r)
         with patch.object(r, "_clock", side_effect=AssertionError("no clock")):
             for name in ("main", "same"):
                 self.assertEqual(
                     format_result(execute_command(r, parse_command("MERGE " + name))),
                     "Already up to date\n",
                 )
-                self.assertIs(r.snapshot(), before)
+                self.assertEqual(full(r), before)
 
     def test_unknown_unborn_and_syntax_precedence_no_id_loss(self):
         r = self.repo()
@@ -154,22 +155,19 @@ class Merge(unittest.TestCase):
                 execute_command(r, parse_command(line))
             self.assertEqual(str(caught.exception), message)
         r.init("A")
-        before = r.snapshot()
+        before = full(r)
         for name, message in [("x", 'Unknown branch: "x"'), ("main", "No commits yet")]:
             with self.assertRaises(ModelError) as caught:
                 r.merge(name)
             self.assertEqual(str(caught.exception), message)
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
         self.assertEqual(r.commit("a").sequence, 1)
 
-        r._state = replace(
-            r.snapshot(),
-            branches=MappingProxyType({"main": r.branches["main"], "empty": None}),
-        )
-        before = r.snapshot()
+        r.branches["empty"] = None
+        before = full(r)
         with self.assertRaisesRegex(ModelError, "No commits yet"):
             r.merge("empty")
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
 
     def test_capacity_and_clock_fault_retry_preserve_full_snapshot(self):
         r = Repository(allocator_start=MAX_SEQUENCE - 1, clock=lambda: NOW)
@@ -177,20 +175,20 @@ class Merge(unittest.TestCase):
         r.commit("a")
         r.branch("old")
         r.commit("b")
-        before = r.snapshot()
+        before = full(r)
         with self.assertRaisesRegex(ModelError, "Hash space exhausted"):
             r.merge("old")
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
         r = self.repo()
         r.init("A")
         r.commit("a")
         r.branch("old")
         r.commit("b")
-        before = r.snapshot()
+        before = full(r)
         with patch.object(r, "_clock", side_effect=OSError("clock")):
             with self.assertRaises(OSError):
                 r.merge("old")
-        self.assertIs(r.snapshot(), before)
+        self.assertEqual(full(r), before)
         self.assertEqual(r.merge("old").sequence, 3)
 
     def test_unicode_quoted_branch_message_and_actual_cli(self):
@@ -324,7 +322,7 @@ class Diff(unittest.TestCase):
             a.write_text("a\nb")
             b.write_bytes(b"\xff")
             r = Repository()
-            before = r.snapshot()
+            before = full(r)
             out = io.StringIO()
             err = io.StringIO()
             source = (
@@ -340,7 +338,7 @@ class Diff(unittest.TestCase):
             self.assertEqual(
                 err.getvalue(), "Invalid UTF-8: " + json.dumps(str(b)) + "\n"
             )
-            self.assertIs(r.snapshot(), before)
+            self.assertEqual(full(r), before)
             self.assertEqual(a.read_bytes(), b"a\nb")
             self.assertEqual(b.read_bytes(), b"\xff")
 
