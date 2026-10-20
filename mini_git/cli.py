@@ -102,7 +102,11 @@ def execute_command(repo: Repository, command: Command) -> Result:
             else topological_order(repo.commits),
         )
     if verb == "SEARCH":
-        if args[0].startswith("--author="):
+        if args[0] == "--":
+            rows = search_keywords(
+                repo.commits, repo.keyword_index, args[1], order=order
+            )
+        elif args[0].startswith("--author="):
             rows = search_author(
                 repo.commits,
                 repo.author_index,

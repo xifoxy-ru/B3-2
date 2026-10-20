@@ -311,5 +311,33 @@ class IntegratedWorkflows(unittest.TestCase):
             )
 
 
+class SearchLiteralRepl(unittest.TestCase):
+    def test_literal_output_and_syntax_order_before_and_after_init(self):
+        repo = Repository(clock=lambda: BASE_TIME)
+        output, errors = io.StringIO(), io.StringIO()
+        run_repl(
+            stdin=io.StringIO(
+                'SEARCH --\nSEARCH -- ""\nSEARCH -- a b\nSEARCH -- "bad\n'
+                "SEARCH -- --fix\nINIT Alice\n"
+                'COMMIT "--fix --author=Bob --"\n'
+                "SEARCH -- --fix\nSEARCH -- --author=Bob\nSEARCH -- --\n"
+                "SEARCH --author=Bob\nSEARCH -- absent\nEXIT\n"
+            ),
+            stdout=output,
+            stderr=errors,
+            repository=repo,
+        )
+        self.assertEqual(
+            errors.getvalue(), "Invalid args\n" * 4 + "Repository not initialized\n"
+        )
+        node = next(iter(repo.commits.values()))
+        row = (
+            f'commit {node.hash} author="Alice" timestamp={node.timestamp} '
+            'message="--fix --author=Bob --"\n'
+        )
+        self.assertEqual(output.getvalue().count(row), 3)
+        self.assertEqual(output.getvalue().count("No matches\n"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

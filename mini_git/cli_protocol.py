@@ -43,7 +43,7 @@ _COMMAND_RULES = {
     "LOG": _CommandRule((0, 1), ("--sort-by=date", "--sort-by=author")),
     "PATH": _CommandRule((2,)),
     "ANCESTORS": _CommandRule((1,)),
-    "SEARCH": _CommandRule((1,)),
+    "SEARCH": _CommandRule((1, 2)),
     "MERGE": _CommandRule((1,)),
     "DIFF": _CommandRule((2,)),
     "EXIT": _CommandRule((0,)),
@@ -55,7 +55,8 @@ _COMMAND_RULES = {
 class Command:
     """Validated normalized verb and detached, verbatim argument tuple.
 
-    LOG/SEARCH retain their single option token; only verbs are normalized.
+    LOG/SEARCH retain option tokens; SEARCH also retains its literal delimiter.
+    Only verbs are normalized.
     Construction validates the same grammar as parse_command before execution.
     """
 
@@ -75,11 +76,14 @@ class Command:
         if valid and rule.options:
             valid = not args or args[0] in rule.options
         elif valid and self.verb == "SEARCH":
-            value = args[0]
-            if value.startswith("--author="):
-                validate_text(value[len("--author=") :])
+            if len(args) == 2:
+                valid = args[0] == "--"
             else:
-                valid = not value.startswith("--")
+                value = args[0]
+                if value.startswith("--author="):
+                    validate_text(value[len("--author=") :])
+                else:
+                    valid = not value.startswith("--")
         if not valid:
             raise ModelError("Invalid args")
         object.__setattr__(self, "arguments", args)

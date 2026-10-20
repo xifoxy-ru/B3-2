@@ -484,5 +484,44 @@ class IntegratedP4(unittest.TestCase):
         self.assertEqual((quiet.returncode, quiet.stdout, quiet.stderr), (0, "", ""))
 
 
+class LiteralIndexedSearch(unittest.TestCase):
+    def test_literal_queries_use_keyword_postings_and_preserve_and_lower(self):
+        repo = Repository()
+        repo.init("Alice")
+        first = repo.commit("--fix --author=Bob -- PAYMENT login")
+        second = repo.commit("--fix payment")
+        before = repo.snapshot()
+        for query, expected in (
+            ("--fix", (first.hash, second.hash)),
+            ("--author=Bob", (first.hash,)),
+            ("--", (first.hash,)),
+            ("--FIX PAYMENT payment LOGIN", (first.hash,)),
+            ("--fix missing", ()),
+        ):
+            with self.subTest(query=query):
+                result = execute_command(
+                    repo, parse_command('SEARCH -- "' + query + '"')
+                )
+                self.assertIsInstance(result, CommitListResult)
+                self.assertEqual(ids(result.commits), expected)
+                self.assertIs(repo.snapshot(), before)
+        self.assertEqual(
+            ids(execute_command(repo, parse_command("SEARCH --author=Bob")).commits),
+            (),
+        )
+
+    def test_literal_search_never_scans_or_reads_non_candidates(self):
+        node = Commit("hit", "--author=Bob", "Alice", T, (), 1)
+        view = NoScan({"hit": node}, {"hit"})
+        repo = SimpleNamespace(
+            commits=view,
+            keyword_index={"--author=bob": frozenset(("hit",))},
+            _require_init=lambda: None,
+        )
+        result = execute_command(repo, parse_command("SEARCH -- --author=Bob"))
+        self.assertEqual(ids(result.commits), ("hit",))
+        self.assertEqual(set(view.lookups), {"hit"})
+
+
 if __name__ == "__main__":
     unittest.main()

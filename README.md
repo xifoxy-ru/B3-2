@@ -51,12 +51,13 @@ python3 main.py
 | `PATH <hash1> <hash2>` | 인자 2개, 부모 연결을 무방향으로 본 최단 경로 |
 | `ANCESTORS <hash>` | 인자 1개, 자신을 제외한 모든 조상을 중복 없이 출력 |
 | `SEARCH <query>` | 인자 1개, split/lower로 얻은 정확 token들의 AND 검색 |
+| `SEARCH -- <query>` | 옵션 해석을 끝내고 인자 1개를 literal keyword로 검색 |
 | `SEARCH --author=<name>` | 옵션 토큰 1개, 작성자 원형 정확 일치 검색 |
 | `MERGE <branch>` | 인자 1개, 현재/대상 tip의 순서 있는 두 부모 메타데이터 커밋 |
 | `DIFF <file1> <file2>` | 인자 2개, 외부 UTF-8 파일의 줄 단위 LCS 비교; INIT 불필요 |
 | `EXIT` 또는 `QUIT` | 인자 없음, 종료; INIT 불필요 |
 
-LOG/SEARCH만 옵션을 해석한다. `SEARCH --author="Alice Kim"`은 한 토큰이지만 `SEARCH --author Alice`, 옵션+query, 중복 옵션, `LOG --sort-by=DATE`는 `Invalid args`다. 따옴표로 `"--unknown"`을 감싸도 SEARCH의 예약 옵션 해석을 피할 수 없다. 다른 명령에서는 `COMMIT --fix`, `BRANCH --author=x`처럼 옵션 모양 값도 일반 문자열이다.
+LOG/SEARCH만 옵션을 해석한다. `SEARCH --author="Alice Kim"`은 한 토큰이지만 `SEARCH --author Alice`, 옵션+query, 중복 옵션, `LOG --sort-by=DATE`는 `Invalid args`다. 따옴표로 `"--unknown"`을 감싸도 SEARCH의 예약 옵션 해석을 피할 수 없다. `SEARCH -- "--fix"`, `SEARCH -- "--author=Bob"`, `SEARCH -- --`는 각각 그 문자열을 keyword로 검색한다. 구분자 뒤에는 비어 있지 않은 query 문자열 정확히 하나만 허용하며, 여러 단어는 `SEARCH -- "PAYMENT login"`처럼 묶는다. 구분자는 SEARCH에서만 해석한다. 공개 `Command`의 두 필드는 유지하며 literal 모드의 `arguments`는 `("--", query)`다. 다른 명령에서는 `COMMIT --fix`, `BRANCH --author=x`처럼 옵션 모양 값도 일반 문자열이다.
 
 LOG와 SEARCH는 현재 브랜치 도달 범위가 아닌 **전체 저장소**를 조회한다. keyword는 `message.split()`의 각 token을 `.lower()`한 집합으로 만들며 구두점을 제거하지 않는다. `login`과 `login,`은 다르다. query도 같은 방법으로 중복을 없애 교집합을 구하므로 `SEARCH "payment login login"`은 login과 payment를 모두 포함한 커밋을 찾는다. 단어 순서/연속 구문/부분문자열 검색이 아니다. 작성자 검색과 브랜치 이름은 case-sensitive다.
 

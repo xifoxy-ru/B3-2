@@ -159,3 +159,55 @@ class SemanticResults(unittest.TestCase):
         self.assertEqual(cli_protocol.format_result(result), "Already up to date\n")
         for verb in ("EXIT", "QUIT"):
             self.assertIsNone(cli.execute_command(repo, cli_protocol.Command(verb)))
+
+
+class SearchLiteralGrammar(unittest.TestCase):
+    def test_delimiter_retains_verbatim_query_and_two_field_api(self):
+        self.assertEqual(
+            tuple(field.name for field in fields(cli_protocol.Command)),
+            ("verb", "arguments"),
+        )
+        for query in ("--fix", "--author=Bob", "--", " PAYMENT login "):
+            with self.subTest(query=query):
+                expected = cli_protocol.Command("SEARCH", ("--", query))
+                self.assertEqual(
+                    cli_protocol.parse_command('search -- "' + query + '"'), expected
+                )
+                self.assertEqual(expected.arguments, ("--", query))
+                self.assertEqual(pickle.loads(pickle.dumps(expected)), expected)
+
+    def test_bad_literal_arity_values_and_quotes_precede_repository_checks(self):
+        from mini_git.repository import ModelError, Repository
+
+        for source in (
+            "SEARCH",
+            "SEARCH --",
+            'SEARCH -- ""',
+            'SEARCH -- " "',
+            "SEARCH -- a b",
+            "SEARCH -- -- --",
+            "SEARCH --fix query",
+            "SEARCH --author=Bob query",
+            "SEARCH -- 'bad",
+            "SEARCH -- bad\\",
+            "LOG -- date",
+            "COMMIT -- value",
+        ):
+            with (
+                self.subTest(source=source),
+                self.assertRaisesRegex(ModelError, "^Invalid args$"),
+            ):
+                cli.execute_command(Repository(), cli_protocol.parse_command(source))
+        for args in (
+            ("--",),
+            ("--", ""),
+            ("--", " "),
+            ("--", "a", "b"),
+            ("a", "b"),
+            ("--fix", "query"),
+        ):
+            with (
+                self.subTest(args=args),
+                self.assertRaisesRegex(ModelError, "^Invalid args$"),
+            ):
+                cli_protocol.Command("SEARCH", args)
