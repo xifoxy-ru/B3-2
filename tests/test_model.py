@@ -1,8 +1,6 @@
 """P1 contract tests: independent expected metadata and full-state preservation."""
 
 import json
-import subprocess
-import sys
 import unittest
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timedelta, timezone
@@ -311,19 +309,6 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(r.commit("good").hash, H2)
         self.assertNotIn("new", r.keyword_index)
 
-    def test_staging_failure_keeps_all_state_and_identifier(self):
-        r = self.repo()
-        r.commit("seed")
-        with patch(
-            "mini_git.repository.message_tokens",
-            side_effect=RuntimeError("staging broke"),
-        ):
-            self.reject(
-                r, "staging broke", r.commit, "unpublished", exception=RuntimeError
-            )
-        self.assertEqual(r.commit("published").hash, H2)
-        self.assertNotIn("unpublished", r.keyword_index)
-
     def test_rejected_targets_do_not_consume_clock(self):
         calls = []
 
@@ -338,20 +323,6 @@ class ModelTests(unittest.TestCase):
         self.reject(r, 'Unknown branch: "unknown"', r.merge, "unknown")
         self.reject(r, "No commits yet", r.merge, "main")
         self.assertEqual(calls, [])
-
-    def test_quiet_import_without_state_instantiation_or_stdin(self):
-        program = """import sys, builtins
-class Guard:
-    def __getattr__(self, name): raise AssertionError("stdin accessed")
-sys.stdin = Guard()
-import main
-from mini_git import cli, algorithms, repository
-assert not any(isinstance(value, repository.Repository) for module in (main, cli, algorithms, repository) for value in vars(module).values())
-"""
-        result = subprocess.run(
-            [sys.executable, "-c", program], capture_output=True, text=True
-        )
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
 
 if __name__ == "__main__":

@@ -10,11 +10,12 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from test_model import full
+
 from mini_git.cli import execute_command, run_repl
 from mini_git.cli_protocol import parse_command
 from mini_git.repository import ModelError, Repository
 
-ROOT = Path(__file__).resolve().parents[1]
 PROMPT = "mini-git> "
 IDS = tuple(f"c{i:016x}" for i in range(1, 6))
 BASE_TIME = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
@@ -27,22 +28,6 @@ def quoted(value):
 
 def commit_row(identifier, timestamp, message):
     return f"commit {identifier} author={quoted(AUTHOR)} timestamp={timestamp} message={quoted(message)}\n"
-
-
-def full_state(repo):
-    state = repo
-    return (
-        state.user,
-        state.head,
-        dict(state.branches),
-        {
-            h: (c.hash, c.message, c.author, c.timestamp, c.parents, c.sequence)
-            for h, c in state.commits.items()
-        },
-        {k: frozenset(v) for k, v in state.keyword_index.items()},
-        {k: frozenset(v) for k, v in state.author_index.items()},
-        state.next_sequence,
-    )
 
 
 class IntegratedWorkflows(unittest.TestCase):
@@ -153,7 +138,7 @@ class IntegratedWorkflows(unittest.TestCase):
             for n, (h, m, t) in enumerate(zip(IDS, messages, times), 1)
         }
         self.assertEqual(
-            full_state(repo),
+            full(repo),
             (
                 AUTHOR,
                 "main",
@@ -172,15 +157,15 @@ class IntegratedWorkflows(unittest.TestCase):
             return execute_command(repo, parse_command(source))
 
         for source in ("LOG", 'COMMIT ""', "missing"):
-            before = full_state(repo)
+            before = full(repo)
             with self.assertRaises(ModelError):
                 perform(source)
-            self.assertEqual(full_state(repo), before)
+            self.assertEqual(full(repo), before)
         perform('INIT "한 글"')
-        before = full_state(repo)
+        before = full(repo)
         with self.assertRaisesRegex(ModelError, "No commits yet"):
             perform("MERGE main")
-        self.assertEqual(full_state(repo), before)
+        self.assertEqual(full(repo), before)
         perform('COMMIT "login root"')
         perform("BRANCH old")
         perform('COMMIT "login next"')
@@ -195,10 +180,10 @@ class IntegratedWorkflows(unittest.TestCase):
             "LOG --sort-by=DATE",
             "MERGE missing",
         ):
-            before = full_state(repo)
+            before = full(repo)
             with self.assertRaises(ModelError):
                 perform(source)
-            self.assertEqual(full_state(repo), before)
+            self.assertEqual(full(repo), before)
         for source in (
             "SWITCH main",
             "MERGE main",
@@ -208,9 +193,9 @@ class IntegratedWorkflows(unittest.TestCase):
             "SEARCH LOGIN",
             'SEARCH --author="한 글"',
         ):
-            before = full_state(repo)
+            before = full(repo)
             perform(source)
-            self.assertEqual(full_state(repo), before)
+            self.assertEqual(full(repo), before)
         perform('COMMIT "continue login"')
         self.assertEqual(
             (repo.branches["main"], repo.next_sequence, repo.commits[h3].parents),
@@ -225,7 +210,7 @@ class IntegratedWorkflows(unittest.TestCase):
         for h, node in old_nodes.items():
             self.assertIs(repo.commits[h], node)
 
-    def test_actual_root_cli_utf8_diff_failure_recovery_quit_and_eof(self):
+    def test_process_cli_utf8_diff_failure_recovery_quit_and_eof(self):
         h1, h2, _, _, _ = IDS
         with tempfile.TemporaryDirectory() as directory:
             old, bad, new = (
@@ -274,7 +259,6 @@ class IntegratedWorkflows(unittest.TestCase):
                 with self.subTest(ending=ending):
                     proc = subprocess.run(
                         [sys.executable, "main.py"],
-                        cwd=ROOT,
                         input="".join(commands) + ending,
                         text=True,
                         capture_output=True,

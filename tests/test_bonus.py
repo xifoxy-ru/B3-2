@@ -1,6 +1,5 @@
 """P5 merge, full LCS/file contracts and benchmark protocol tests."""
 
-import importlib.util
 import io
 import json
 import subprocess
@@ -12,7 +11,7 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from itertools import product
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_model import full
 
@@ -24,6 +23,7 @@ from mini_git.cli_protocol import (
     parse_command,
 )
 from mini_git.repository import MAX_SEQUENCE, ModelError, Repository
+from tooling import benchmark_sort
 
 NOW = datetime(2026, 10, 6, tzinfo=timezone.utc)
 
@@ -50,10 +50,7 @@ class Merge(unittest.TestCase):
             (node.sequence, node.parents, node.author, node.message),
             (4, (m.hash, f.hash), "Alice", 'Merge branch "feature" into "main"'),
         )
-        self.assertEqual(
-            (node.hash, result.branch, node.message),
-            (node.hash, "main", node.message),
-        )
+        self.assertEqual(result.branch, "main")
         self.assertEqual(
             format_result(result),
             f'Committed {node.hash} on "main": "Merge branch \\"feature\\" into \\"main\\""\n',
@@ -133,18 +130,20 @@ class Merge(unittest.TestCase):
             self.assertEqual(before[-1], 3)
 
     def test_same_branch_same_tip_noop_before_capacity_clock(self):
-        r = Repository(allocator_start=MAX_SEQUENCE, clock=lambda: NOW)
+        clock = Mock(return_value=NOW)
+        r = Repository(allocator_start=MAX_SEQUENCE, clock=clock)
         r.init("A")
         r.commit("last")
         r.branch("same")
+        clock.reset_mock()
         before = full(r)
-        with patch.object(r, "_clock", side_effect=AssertionError("no clock")):
-            for name in ("main", "same"):
-                self.assertEqual(
-                    format_result(execute_command(r, parse_command("MERGE " + name))),
-                    "Already up to date\n",
-                )
-                self.assertEqual(full(r), before)
+        for name in ("main", "same"):
+            self.assertEqual(
+                format_result(execute_command(r, parse_command("MERGE " + name))),
+                "Already up to date\n",
+            )
+            self.assertEqual(full(r), before)
+        clock.assert_not_called()
 
     def test_unknown_unborn_and_syntax_precedence_no_id_loss(self):
         r = self.repo()
@@ -180,15 +179,15 @@ class Merge(unittest.TestCase):
         with self.assertRaisesRegex(ModelError, "Hash space exhausted"):
             r.merge("old")
         self.assertEqual(full(r), before)
-        r = self.repo()
+        clock = Mock(side_effect=[NOW, NOW, OSError("clock"), NOW])
+        r = Repository(clock=clock)
         r.init("A")
         r.commit("a")
         r.branch("old")
         r.commit("b")
         before = full(r)
-        with patch.object(r, "_clock", side_effect=OSError("clock")):
-            with self.assertRaises(OSError):
-                r.merge("old")
+        with self.assertRaisesRegex(OSError, "^clock$"):
+            r.merge("old")
         self.assertEqual(full(r), before)
         self.assertEqual(r.merge("old").sequence, 3)
 
@@ -205,9 +204,8 @@ class Merge(unittest.TestCase):
             + json.dumps(' spaced "한" ', ensure_ascii=True)
             + ' into "main"',
         )
-        path = Path(__file__).resolve().parents[1] / "main.py"
         proc = subprocess.run(
-            [sys.executable, str(path)],
+            [sys.executable, "-m", "main"],
             input="INIT A\nCOMMIT root\nBRANCH f\nCOMMIT main\nMERGE f\nMERGE main\nQUIT\n",
             text=True,
             capture_output=True,
@@ -349,11 +347,15 @@ class Diff(unittest.TestCase):
             b = Path(tmp) / "new"
             a.write_text("a\nb\nc\n")
             b.write_text("a\nx\nb\nc\n")
-            path = Path(__file__).resolve().parents[1] / "main.py"
             proc = subprocess.run(
-                [sys.executable, str(path)],
+                [
+                    sys.executable,
+                    "-c",
+                    "import os, sys; from mini_git.cli import run_repl; "
+                    "os.chdir(sys.argv[1]); run_repl()",
+                    tmp,
+                ],
                 input='DIFF "old file" new\nQUIT\n',
-                cwd=tmp,
                 text=True,
                 capture_output=True,
             )
@@ -371,61 +373,78 @@ class Diff(unittest.TestCase):
 
 
 class Benchmark(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        path = Path(__file__).resolve().parents[1] / "tooling/benchmark_sort.py"
-        spec = importlib.util.spec_from_file_location("benchmark_sort", path)
-        cls.b = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(cls.b)
-
     def test_protocol_order_fresh_copies_timing_and_medians(self):
         from mini_git.algorithms import insertion_sort, merge_sort
 
-        calls = []
-        timings = iter(range(10000))
+        distribution_order = ("random", "ascending", "descending", "duplicate-heavy")
+        round_order = [
+            ("merge", "insertion"),
+            ("merge", "insertion"),
+            ("insertion", "merge"),
+            ("merge", "insertion"),
+            ("insertion", "merge"),
+            ("merge", "insertion"),
+        ]
+        durations = (11, 12, 7, 2, 9, 4, 3, 8, 5, 10, 1, 6)
+        timings = iter(
+            t for duration in durations * len(distribution_order) for t in (0, duration)
+        )
+        events = []
+        fresh_inputs = []
+        snapshots = []
+
+        def timer():
+            events.append("clock")
+            return next(timings)
 
         def wrap(name, algorithm):
             def run(values, **kwargs):
-                if not kwargs:
-                    calls.append((name, id(values), tuple(values)))
+                if kwargs:
+                    events.append("check:" + name)
+                else:
+                    events.append("sort:" + name)
+                    fresh_inputs.append(values)
+                    snapshots.append(tuple(values))
                 return algorithm(values, **kwargs)
 
             return run
 
-        report = self.b.run_benchmark(
+        report = benchmark_sort.run_benchmark(
             sizes=(4,),
             algorithms={
                 "merge": wrap("merge", merge_sort),
                 "insertion": wrap("insertion", insertion_sort),
             },
-            timer=lambda: next(timings),
+            timer=timer,
         )
         self.assertTrue(report["valid"])
         self.assertEqual(report["seed"], 20261006)
         self.assertEqual(
-            [x["distribution"] for x in report["datasets"]], list(self.b.DISTRIBUTIONS)
+            tuple(row["distribution"] for row in report["datasets"]), distribution_order
         )
-        order = [
-            "merge",
-            "insertion",
-            "merge",
-            "insertion",
-            "insertion",
-            "merge",
-            "merge",
-            "insertion",
-            "insertion",
-            "merge",
-            "merge",
-            "insertion",
+        expected_events = [
+            event
+            for pair in round_order
+            for name in pair
+            for event in ("clock", "sort:" + name, "clock", "check:" + name)
         ]
-        self.assertEqual([x[0] for x in calls], order * 4)
-        for i in range(0, len(calls), 2):
-            self.assertEqual(calls[i][2], calls[i + 1][2])
+        self.assertEqual(events, expected_events * len(distribution_order))
+        self.assertEqual(
+            len({id(values) for values in fresh_inputs}), len(fresh_inputs)
+        )
+        for index in range(0, len(snapshots), len(durations)):
+            self.assertEqual(
+                snapshots[index : index + len(durations)],
+                [snapshots[index]] * len(durations),
+            )
         for row in report["datasets"]:
-            for entry in row["algorithms"].values():
-                self.assertEqual(entry["raw_ns"], [1] * 5)
-                self.assertEqual(entry["median_ns"], 1)
+            for name, samples, median in (
+                ("merge", [7, 4, 3, 10, 1], 4),
+                ("insertion", [2, 9, 8, 5, 6], 6),
+            ):
+                entry = row["algorithms"][name]
+                self.assertEqual(entry["raw_ns"], samples)
+                self.assertEqual(entry["median_ns"], median)
                 self.assertTrue(entry["warmup_correctness"]["pass"])
 
     def test_invalid_algorithm_invalidates_entire_dataset(self):
@@ -434,7 +453,7 @@ class Benchmark(unittest.TestCase):
         def broken(values, **kwargs):
             return list(reversed(values))
 
-        report = self.b.run_benchmark(
+        report = benchmark_sort.run_benchmark(
             sizes=(3,), algorithms={"merge": merge_sort, "insertion": broken}
         )
         self.assertFalse(report["valid"])
@@ -445,15 +464,13 @@ class Benchmark(unittest.TestCase):
             )
 
     def test_generation_reproducible_and_quiet_import(self):
-        self.assertEqual(list(self.b.datasets((4,))), list(self.b.datasets((4,))))
-        path = Path(__file__).resolve().parents[1] / "tooling/benchmark_sort.py"
-        code = (
-            "import runpy; runpy.run_path("
-            + repr(str(path))
-            + ', run_name="import_probe")'
+        self.assertEqual(
+            list(benchmark_sort.datasets((4,))), list(benchmark_sort.datasets((4,)))
         )
         proc = subprocess.run(
-            [sys.executable, "-c", code], text=True, capture_output=True
+            [sys.executable, "-c", "import tooling.benchmark_sort"],
+            text=True,
+            capture_output=True,
         )
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
 

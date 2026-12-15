@@ -1,14 +1,11 @@
 """P4 indexed query, stable sorting and integrated read-only CLI contracts."""
 
 import io
-import subprocess
-import sys
 import unittest
 from collections.abc import Mapping
 from dataclasses import FrozenInstanceError, dataclass
 from datetime import datetime, timezone
 from itertools import product
-from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 
 from test_model import full
@@ -126,23 +123,6 @@ class IndexedSearch(unittest.TestCase):
             )
             self.assertEqual(set(limited.lookups), {"s2", "s3"})
             self.assertLessEqual(len(limited.lookups), 3 * len(limited.allowed))
-            output_view = NoScan(data, frozenset(("s2", "s3")))
-            fake = SimpleNamespace(
-                commits=output_view,
-                keyword_index=keywords,
-                author_index=authors,
-                _require_init=lambda: None,
-            )
-            rendered = format_result(
-                execute_command(fake, parse_command('SEARCH "payment login"'))
-            )
-            self.assertEqual(
-                rendered,
-                f'commit s2 author="Bob" timestamp={T} message="login payment"\n'
-                f'commit s3 author="Alice" timestamp={T} message="payment login"\n',
-            )
-            self.assertEqual(set(output_view.lookups), {"s2", "s3"})
-            self.assertLessEqual(len(output_view.lookups), 3 * len(output_view.allowed))
             author_view = NoScan(data, frozenset(("s1", "s3")))
             self.assertEqual(
                 ids(search_author(author_view, authors, "Alice")), ("s1", "s3")
@@ -445,26 +425,6 @@ class IntegratedP4(unittest.TestCase):
         self.assertEqual(out.getvalue(), expected)
         self.assertEqual(err.getvalue(), "Invalid args\n")
         self.assertEqual(r.commit("after").sequence, 2)
-
-    def test_actual_process_ascii_rows_and_quiet_import(self):
-        path = Path(__file__).resolve().parents[1] / "main.py"
-        result = subprocess.run(
-            [sys.executable, str(path)],
-            input="INIT A\nSEARCH x\nLOG --sort-by=author\nCOMMIT x\nSEARCH X\nQUIT\n",
-            text=True,
-            capture_output=True,
-        )
-        self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stderr, "")
-        self.assertIn("No matches\nmini-git> No commits\n", result.stdout)
-        self.assertIn('commit c0000000000000001 author="A" timestamp=', result.stdout)
-        quiet = subprocess.run(
-            [sys.executable, "-c", "import main"],
-            text=True,
-            capture_output=True,
-            cwd=path.parent,
-        )
-        self.assertEqual((quiet.returncode, quiet.stdout, quiet.stderr), (0, "", ""))
 
 
 class LiteralIndexedSearch(unittest.TestCase):

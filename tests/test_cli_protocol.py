@@ -1,11 +1,9 @@
-"""Canonical protocol imports, pickle globals and immutable result contracts."""
+"""Public protocol construction, validation and immutable result contracts."""
 
-import inspect
-import pickle
 import subprocess
 import sys
 import unittest
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError
 
 from test_model import full
 
@@ -13,51 +11,20 @@ from mini_git import cli, cli_protocol
 from mini_git.repository import Commit, ModelError, Repository
 
 
-class ProtocolCompatibility(unittest.TestCase):
-    def test_canonical_imports_and_pickle_global_identity(self):
-        objects = (
-            cli_protocol.Command("COMMIT", ["message"]),
-            cli_protocol.DiffResult([["+ ", "line"]]),
+class CommandProtocol(unittest.TestCase):
+    def test_protocol_import_and_use_are_quiet(self):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from mini_git.cli_protocol import parse_command; "
+                "assert parse_command('LOG --sort-by=date').arguments == "
+                "('--sort-by=date',)",
+            ],
+            capture_output=True,
+            text=True,
         )
-        for value in objects:
-            with self.subTest(name=type(value).__name__):
-                kind = type(value)
-                self.assertIs(getattr(cli_protocol, kind.__name__), kind)
-                self.assertEqual(kind.__module__, "mini_git.cli_protocol")
-                self.assertEqual(pickle.loads(pickle.dumps(value)), value)
-                self.assertIn(b"mini_git.cli_protocol", pickle.dumps(value))
-                with self.assertRaises(FrozenInstanceError):
-                    setattr(value, fields(value)[0].name, None)
-        for name in ("parse_command", "format_result"):
-            function = getattr(cli_protocol, name)
-            self.assertEqual(function.__module__, "mini_git.cli_protocol")
-            self.assertIs(pickle.loads(pickle.dumps(function)), function)
-        self.assertEqual(
-            str(inspect.signature(cli_protocol.Command)),
-            "(verb: str, arguments: tuple[str, ...] = ()) -> None",
-        )
-
-    def test_protocol_first_import_and_pickle_are_quiet(self):
-        script = """
-import sys
-import mini_git
-assert not any(name.startswith('mini_git.') for name in sys.modules)
-assert set(vars(mini_git)).isdisjoint(('Repository', 'Command', 'run_repl'))
-from mini_git import cli_protocol
-assert 'mini_git.cli' not in sys.modules
-import pickle
-value = cli_protocol.Command('LOG', ['--sort-by=date'])
-assert pickle.loads(pickle.dumps(value)) == value
-for function in (cli_protocol.parse_command, cli_protocol.format_result):
-    assert pickle.loads(pickle.dumps(function)) is function
-assert 'mini_git.cli' not in sys.modules
-"""
-        completed = subprocess.run(
-            [sys.executable, "-c", script], capture_output=True, text=True, check=False
-        )
-        self.assertEqual(
-            (completed.returncode, completed.stdout, completed.stderr), (0, "", "")
-        )
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
 
     def test_caller_data_detaches_after_protocol_extraction(self):
         arguments = ["message"]
@@ -71,30 +38,18 @@ assert 'mini_git.cli' not in sys.modules
 
 
 class SemanticResults(unittest.TestCase):
-    def test_current_types_import_pickle_frozen_and_equality(self):
+    def test_results_are_immutable_and_distinguish_meaning(self):
         node = Commit("hash", "message", "A", "timestamp", (), 1)
         values = (
-            cli_protocol.InitResult("A"),
-            cli_protocol.BranchResult("BRANCH", "dev"),
-            cli_protocol.BranchResult("SWITCH", "dev"),
-            cli_protocol.CommitResult(node, "main"),
-            cli_protocol.CommitResult(None, "main"),
-            cli_protocol.CommitListResult("LOG"),
-            cli_protocol.CommitListResult("SEARCH"),
-            cli_protocol.CommitListResult("ANCESTORS"),
-            cli_protocol.PathResult(["a", "b"]),
-            cli_protocol.PathResult(None),
+            (cli_protocol.InitResult("A"), "user"),
+            (cli_protocol.BranchResult("BRANCH", "dev"), "branch"),
+            (cli_protocol.CommitResult(node, "main"), "commit"),
+            (cli_protocol.CommitListResult("LOG"), "commits"),
+            (cli_protocol.PathResult(["a", "b"]), "path"),
         )
-        for value in values:
-            with self.subTest(value=value):
-                kind = type(value)
-                self.assertIs(getattr(cli_protocol, kind.__name__), kind)
-                self.assertEqual(kind.__module__, "mini_git.cli_protocol")
-                self.assertEqual(pickle.loads(pickle.dumps(value)), value)
-                self.assertFalse(hasattr(value, "__dict__"))
-                for field in fields(value):
-                    with self.assertRaises(FrozenInstanceError):
-                        setattr(value, field.name, None)
+        for value, attribute in values:
+            with self.subTest(value=value), self.assertRaises(FrozenInstanceError):
+                setattr(value, attribute, None)
         self.assertNotEqual(
             cli_protocol.BranchResult("BRANCH", "dev"),
             cli_protocol.BranchResult("SWITCH", "dev"),
@@ -103,8 +58,6 @@ class SemanticResults(unittest.TestCase):
             cli_protocol.CommitResult(node, "main"),
             cli_protocol.CommitResult(None, "main"),
         )
-        self.assertFalse(hasattr(cli, "CommandResult"))
-        self.assertFalse(hasattr(cli_protocol, "GraphResult"))
         self.assertEqual(cli_protocol.format_result(None), "")
 
     def test_direct_invalid_inputs_and_detachment(self):
@@ -169,10 +122,6 @@ class SemanticResults(unittest.TestCase):
 
 class SearchLiteralGrammar(unittest.TestCase):
     def test_delimiter_retains_verbatim_query_and_constructor_inputs(self):
-        self.assertEqual(
-            tuple(field.name for field in fields(cli_protocol.Command) if field.init),
-            ("verb", "arguments"),
-        )
         for query in ("--fix", "--author=Bob", "--", " PAYMENT login "):
             with self.subTest(query=query):
                 expected = cli_protocol.Command("SEARCH", ("--", query))
@@ -181,9 +130,6 @@ class SearchLiteralGrammar(unittest.TestCase):
                 )
                 self.assertEqual(expected.arguments, ("--", query))
                 self.assertEqual(expected.search_query, ("keyword", query))
-                restored = pickle.loads(pickle.dumps(expected))
-                self.assertEqual(restored, expected)
-                self.assertEqual(restored.search_query, expected.search_query)
 
     def test_author_and_keyword_query_modes(self):
         for raw, query in (

@@ -4,13 +4,10 @@ import io
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 from textwrap import dedent
 from unittest.mock import patch
 
 from mini_git.cli import run_repl
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 class Entrypoint(unittest.TestCase):
@@ -70,9 +67,8 @@ cli.run_repl = interrupt
                         "-c",
                         setup
                         + stderr_setup
-                        + 'runpy.run_path("main.py", run_name="__main__")',
+                        + 'runpy.run_module("main", run_name="__main__")',
                     ],
-                    cwd=ROOT,
                     capture_output=True,
                     text=True,
                 )
@@ -144,13 +140,10 @@ cli.run_repl = interrupt
                 """
             )
             script += setup
-            script += (
-                f"\nrunpy.run_path({str(ROOT / 'main.py')!r}, run_name='__main__')"
-            )
+            script += "\nrunpy.run_module('main', run_name='__main__')"
             with self.subTest(setup=setup):
                 proc = subprocess.run(
                     [sys.executable, "-c", script],
-                    cwd=ROOT,
                     capture_output=True,
                     text=True,
                 )

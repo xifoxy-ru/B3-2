@@ -450,9 +450,6 @@ class CLI(unittest.TestCase):
         self.assertEqual(r.user, "A")
 
     def test_actual_entrypoint_exit_codes_and_quiet_import(self):
-        from pathlib import Path
-
-        path = Path(__file__).resolve().parents[1] / "main.py"
         for source, output, error in [
             ("EXIT\n", P, ""),
             ("", P, ""),
@@ -460,7 +457,7 @@ class CLI(unittest.TestCase):
             ("missing\n", P * 2, 'Unknown command: "missing"\n'),
         ]:
             proc = subprocess.run(
-                [sys.executable, str(path)],
+                [sys.executable, "-m", "main"],
                 input=source,
                 capture_output=True,
                 text=True,
@@ -475,9 +472,7 @@ class CLI(unittest.TestCase):
             script = (
                 "import runpy, sys\nclass Broken:\n def readline(self): raise "
                 + failure
-                + "\nsys.stdin=Broken()\nrunpy.run_path("
-                + repr(str(path))
-                + ', run_name="__main__")'
+                + '\nsys.stdin=Broken()\nrunpy.run_module("main", run_name="__main__")'
             )
             proc = subprocess.run(
                 [sys.executable, "-c", script], capture_output=True, text=True
@@ -485,16 +480,26 @@ class CLI(unittest.TestCase):
             self.assertEqual(
                 (proc.returncode, proc.stdout, proc.stderr), (status, P, error)
             )
-        script = """import sys, builtins
+        script = """import builtins, sys
+
+def unexpected(*args, **kwargs):
+    raise AssertionError("side effect during import")
+
 class Guard:
- def __getattr__(self, name): raise AssertionError('I/O touched')
+    def __getattr__(self, name):
+        unexpected()
+
 old = sys.stdin, sys.stdout, sys.stderr
 sys.stdin = sys.stdout = sys.stderr = Guard()
-builtins.input = lambda *a: (_ for _ in ()).throw(AssertionError('input touched'))
-import main
-from mini_git import cli, algorithms, repository
-assert not any(isinstance(v, repository.Repository) for module in (main, cli, algorithms, repository) for v in vars(module).values())
-sys.stdin, sys.stdout, sys.stderr = old
+builtins.input = unexpected
+try:
+    from mini_git import repository
+    model = repository.Repository
+    assert not any(isinstance(value, model) for value in vars(repository).values())
+    repository.Repository = unexpected
+    import main
+finally:
+    sys.stdin, sys.stdout, sys.stderr = old
 """
         proc = subprocess.run(
             [sys.executable, "-c", script], capture_output=True, text=True
