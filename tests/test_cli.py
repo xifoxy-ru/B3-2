@@ -253,7 +253,8 @@ class CLI(unittest.TestCase):
         self.assertEqual(full(r), before)
         result = execute_command(r, parse_command("COMMIT next"))
         self.assertEqual(
-            (result.hash, result.branch, result.message), (H2, "main", "next")
+            (result.commit.hash, result.branch, result.commit.message),
+            (H2, "main", "next"),
         )
         self.assertEqual(r.next_sequence, 3)
 
@@ -324,7 +325,7 @@ class CLI(unittest.TestCase):
         r = Repository(clock=lambda: T, allocator_start=(1 << 64) - 1)
         r.init("A")
         first = execute_command(r, parse_command("COMMIT last"))
-        self.assertEqual(first.hash, "cffffffffffffffff")
+        self.assertEqual(first.commit.hash, "cffffffffffffffff")
         before = full(r)
         code, out, err = self.session(
             'COMMIT ""\nCOMMIT rejected\nSWITCH main\nEXIT\n', r
@@ -348,7 +349,7 @@ class CLI(unittest.TestCase):
             lambda: Command("COMMIT", ("",)),
             lambda: Command("SEARCH", ("--author=",)),
             lambda: InitResult(""),
-            lambda: CommitResult("x", "main", ""),
+            lambda: CommitResult("x", "main"),
             lambda: execute_command(Repository(), None),
         ):
             with self.assertRaises(ModelError):

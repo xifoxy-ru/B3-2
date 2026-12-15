@@ -19,7 +19,6 @@ from .cli_protocol import (
     CommitResult,
     DiffResult,
     InitResult,
-    MergeUnchangedResult,
     PathResult,
     Result,
     format_result,
@@ -70,19 +69,12 @@ def execute_command(repo: Repository, command: Command) -> Result:
     if not isinstance(command, Command):
         raise ModelError("Invalid args")
     verb, args = command.verb, command.arguments
-    if verb not in ("INIT", "DIFF", "EXIT", "QUIT"):
+    if verb in ("LOG", "SEARCH", "ANCESTORS", "PATH"):
         repo._require_init()
     if verb == "DIFF":
         old = read_text_lines(args[0])
         new = read_text_lines(args[1])
         return DiffResult(line_diff(old, new))
-    if verb == "MERGE":
-        branch = repo.head
-        node = repo.merge(args[0])
-        if node is None:
-            return MergeUnchangedResult()
-        return CommitResult(node.hash, branch, node.message)
-
     if verb == "LOG":
         if args:
             if args[0] == "--sort-by=date":
@@ -93,17 +85,12 @@ def execute_command(repo: Repository, command: Command) -> Result:
                 verb, merge_sort(tuple(repo.commits.values()), key=sort_key)
             )
         return CommitListResult(verb, tuple(repo.commits.values()))
-    if verb == "SEARCH":
-        if args[0] == "--":
-            rows = search_keywords(repo.commits, repo.keyword_index, args[1])
-        elif args[0].startswith("--author="):
-            rows = search_author(
-                repo.commits,
-                repo.author_index,
-                args[0][len("--author=") :],
-            )
+    if command.search_query is not None:
+        mode, query = command.search_query
+        if mode == "author":
+            rows = search_author(repo.commits, repo.author_index, query)
         else:
-            rows = search_keywords(repo.commits, repo.keyword_index, args[0])
+            rows = search_keywords(repo.commits, repo.keyword_index, query)
         return CommitListResult(verb, rows)
     if verb == "ANCESTORS":
         return CommitListResult(verb, ancestors(repo.commits, args[0]))
@@ -118,10 +105,10 @@ def execute_command(repo: Repository, command: Command) -> Result:
     if verb == "SWITCH":
         repo.switch(args[0])
         return BranchResult(verb, args[0])
-    if verb == "COMMIT":
+    if verb in ("COMMIT", "MERGE"):
         branch = repo.head
-        node = repo.commit(args[0])
-        return CommitResult(node.hash, branch, node.message)
+        node = repo.commit(args[0]) if verb == "COMMIT" else repo.merge(args[0])
+        return CommitResult(node, branch)
     return None
 
 

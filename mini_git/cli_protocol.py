@@ -1,8 +1,8 @@
 """Pure command grammar, immutable success data and exact text formatting."""
 
 import shlex
-from dataclasses import dataclass
-from typing import TypeAlias
+from dataclasses import dataclass, field
+from typing import Literal, TypeAlias
 
 from .repository import Commit, ModelError, quote, validate_text
 
@@ -51,17 +51,37 @@ _COMMAND_RULES = {
 }
 
 
+def _search_query(args: tuple[str, ...]) -> tuple[Literal["author", "keyword"], str]:
+    """Interpret the tokens of an already arity-checked SEARCH command."""
+    if len(args) == 2:
+        if args[0] != "--":
+            raise ModelError("Invalid args")
+        return "keyword", args[1]
+    token = args[0]
+    author_prefix = "--author="
+    if token.startswith(author_prefix):
+        author = token[len(author_prefix) :]
+        validate_text(author)
+        return "author", author
+    if token.startswith("--"):
+        raise ModelError("Invalid args")
+    return "keyword", token
+
+
 @dataclass(frozen=True, slots=True)
 class Command:
     """Validated normalized verb and detached, verbatim argument tuple.
 
     LOG/SEARCH retain option tokens; SEARCH also retains its literal delimiter.
-    Only verbs are normalized.
+    Only verbs are normalized. SEARCH also stores its interpreted query.
     Construction validates the same grammar as parse_command before execution.
     """
 
     verb: str
     arguments: tuple[str, ...] = ()
+    search_query: tuple[Literal["author", "keyword"], str] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if type(self.verb) is not str or self.verb not in _COMMAND_RULES:
@@ -72,20 +92,12 @@ class Command:
         for value in args:
             validate_text(value)
         rule = _COMMAND_RULES[self.verb]
-        valid = len(args) in rule.argument_counts
-        if valid and rule.options:
-            valid = not args or args[0] in rule.options
-        elif valid and self.verb == "SEARCH":
-            if len(args) == 2:
-                valid = args[0] == "--"
-            else:
-                value = args[0]
-                if value.startswith("--author="):
-                    validate_text(value[len("--author=") :])
-                else:
-                    valid = not value.startswith("--")
-        if not valid:
+        if len(args) not in rule.argument_counts:
             raise ModelError("Invalid args")
+        if rule.options and args and args[0] not in rule.options:
+            raise ModelError("Invalid args")
+        if self.verb == "SEARCH":
+            object.__setattr__(self, "search_query", _search_query(args))
         object.__setattr__(self, "arguments", args)
 
 
@@ -114,21 +126,15 @@ class BranchResult:
 
 @dataclass(frozen=True, slots=True)
 class CommitResult:
-    """The published commit, shared by COMMIT and successful MERGE."""
+    """A branch and its published commit, or a successful unchanged merge."""
 
-    hash: str
+    commit: Commit | None
     branch: str
-    message: str
 
     def __post_init__(self) -> None:
-        validate_text(self.hash)
+        if self.commit is not None and not isinstance(self.commit, Commit):
+            raise ModelError("Invalid args")
         validate_text(self.branch)
-        validate_text(self.message)
-
-
-@dataclass(frozen=True, slots=True)
-class MergeUnchangedResult:
-    """A successful MERGE that published no new commit."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,7 +201,6 @@ Result: TypeAlias = (
     InitResult
     | BranchResult
     | CommitResult
-    | MergeUnchangedResult
     | CommitListResult
     | PathResult
     | DiffResult
@@ -235,8 +240,9 @@ def format_result(result: Result) -> str:
             "Created branch: " if result.verb == "BRANCH" else "Switched to branch: "
         )
         return prefix + quote(result.branch) + "\n"
-    if isinstance(result, MergeUnchangedResult):
-        return "Already up to date\n"
     if isinstance(result, CommitResult):
-        return f"Committed {result.hash} on {quote(result.branch)}: {quote(result.message)}\n"
+        commit = result.commit
+        if commit is None:
+            return "Already up to date\n"
+        return f"Committed {commit.hash} on {quote(result.branch)}: {quote(commit.message)}\n"
     return ""

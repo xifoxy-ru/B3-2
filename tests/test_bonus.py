@@ -44,13 +44,14 @@ class Merge(unittest.TestCase):
         old_nodes = dict(r.commits)
         before = full(r)
         result = execute_command(r, parse_command("MERGE feature"))
-        node = r.commits[result.hash]
+        node = result.commit
+        self.assertIs(node, r.commits[node.hash])
         self.assertEqual(
             (node.sequence, node.parents, node.author, node.message),
             (4, (m.hash, f.hash), "Alice", 'Merge branch "feature" into "main"'),
         )
         self.assertEqual(
-            (result.hash, result.branch, result.message),
+            (node.hash, result.branch, node.message),
             (node.hash, "main", node.message),
         )
         self.assertEqual(

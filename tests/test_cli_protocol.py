@@ -10,6 +10,7 @@ from dataclasses import FrozenInstanceError, fields
 from test_model import full
 
 from mini_git import cli, cli_protocol
+from mini_git.repository import Commit, ModelError, Repository
 
 
 class ProtocolCompatibility(unittest.TestCase):
@@ -71,12 +72,13 @@ assert 'mini_git.cli' not in sys.modules
 
 class SemanticResults(unittest.TestCase):
     def test_current_types_import_pickle_frozen_and_equality(self):
+        node = Commit("hash", "message", "A", "timestamp", (), 1)
         values = (
             cli_protocol.InitResult("A"),
             cli_protocol.BranchResult("BRANCH", "dev"),
             cli_protocol.BranchResult("SWITCH", "dev"),
-            cli_protocol.CommitResult("hash", "main", "message"),
-            cli_protocol.MergeUnchangedResult(),
+            cli_protocol.CommitResult(node, "main"),
+            cli_protocol.CommitResult(None, "main"),
             cli_protocol.CommitListResult("LOG"),
             cli_protocol.CommitListResult("SEARCH"),
             cli_protocol.CommitListResult("ANCESTORS"),
@@ -97,16 +99,15 @@ class SemanticResults(unittest.TestCase):
             cli_protocol.BranchResult("BRANCH", "dev"),
             cli_protocol.BranchResult("SWITCH", "dev"),
         )
-        self.assertEqual(
-            cli_protocol.MergeUnchangedResult(), cli_protocol.MergeUnchangedResult()
+        self.assertNotEqual(
+            cli_protocol.CommitResult(node, "main"),
+            cli_protocol.CommitResult(None, "main"),
         )
         self.assertFalse(hasattr(cli, "CommandResult"))
         self.assertFalse(hasattr(cli_protocol, "GraphResult"))
         self.assertEqual(cli_protocol.format_result(None), "")
 
     def test_direct_invalid_inputs_and_detachment(self):
-        from mini_git.repository import ModelError, Repository
-
         repo = Repository()
         repo.init("A")
         node = repo.commit("message")
@@ -122,14 +123,13 @@ class SemanticResults(unittest.TestCase):
             for factory in (
                 lambda: cli_protocol.InitResult(invalid),
                 lambda: cli_protocol.BranchResult("BRANCH", invalid),
-                lambda: cli_protocol.CommitResult(invalid, "main", "message"),
-                lambda: cli_protocol.CommitResult("hash", invalid, "message"),
-                lambda: cli_protocol.CommitResult("hash", "main", invalid),
+                lambda: cli_protocol.CommitResult(node, invalid),
             ):
                 with self.subTest(invalid=invalid, factory=factory):
                     with self.assertRaises(ModelError):
                         factory()
         for factory in (
+            lambda: cli_protocol.CommitResult("hash", "main"),
             lambda: cli_protocol.BranchResult("COMMIT", "main"),
             lambda: cli_protocol.BranchResult([], "main"),
             lambda: cli_protocol.CommitListResult("PATH"),
@@ -148,25 +148,29 @@ class SemanticResults(unittest.TestCase):
         with self.assertRaises(TypeError):
             cli_protocol.PathResult(["hash"], commits=[node])
 
-    def test_explicit_merge_outcome_and_exit(self):
-        from mini_git.repository import Repository
-
+    def test_commit_and_merge_reuse_the_published_node(self):
         repo = Repository()
         repo.init("A")
-        repo.commit("seed")
+        created = cli.execute_command(repo, cli_protocol.Command("COMMIT", ["seed"]))
+        self.assertIs(created.commit, repo.commits[created.commit.hash])
+        repo.branch("other")
+        repo.commit("main")
         before = full(repo)
-        result = cli.execute_command(repo, cli_protocol.Command("MERGE", ["main"]))
-        self.assertIsInstance(result, cli_protocol.MergeUnchangedResult)
+        unchanged = cli.execute_command(repo, cli_protocol.Command("MERGE", ["main"]))
+        self.assertEqual(unchanged, cli_protocol.CommitResult(None, "main"))
         self.assertEqual(full(repo), before)
-        self.assertEqual(cli_protocol.format_result(result), "Already up to date\n")
+        self.assertEqual(cli_protocol.format_result(unchanged), "Already up to date\n")
+        merged = cli.execute_command(repo, cli_protocol.Command("MERGE", ["other"]))
+        self.assertIs(merged.commit, repo.commits[merged.commit.hash])
+        self.assertEqual(merged.branch, "main")
         for verb in ("EXIT", "QUIT"):
             self.assertIsNone(cli.execute_command(repo, cli_protocol.Command(verb)))
 
 
 class SearchLiteralGrammar(unittest.TestCase):
-    def test_delimiter_retains_verbatim_query_and_two_field_api(self):
+    def test_delimiter_retains_verbatim_query_and_constructor_inputs(self):
         self.assertEqual(
-            tuple(field.name for field in fields(cli_protocol.Command)),
+            tuple(field.name for field in fields(cli_protocol.Command) if field.init),
             ("verb", "arguments"),
         )
         for query in ("--fix", "--author=Bob", "--", " PAYMENT login "):
@@ -176,11 +180,23 @@ class SearchLiteralGrammar(unittest.TestCase):
                     cli_protocol.parse_command('search -- "' + query + '"'), expected
                 )
                 self.assertEqual(expected.arguments, ("--", query))
-                self.assertEqual(pickle.loads(pickle.dumps(expected)), expected)
+                self.assertEqual(expected.search_query, ("keyword", query))
+                restored = pickle.loads(pickle.dumps(expected))
+                self.assertEqual(restored, expected)
+                self.assertEqual(restored.search_query, expected.search_query)
+
+    def test_author_and_keyword_query_modes(self):
+        for raw, query in (
+            ('SEARCH --author=" Alice Kim "', ("author", " Alice Kim ")),
+            ("SEARCH -- --author=Bob", ("keyword", "--author=Bob")),
+            ('SEARCH " payment login "', ("keyword", " payment login ")),
+        ):
+            with self.subTest(raw=raw):
+                command = cli_protocol.parse_command(raw)
+                self.assertEqual(command.search_query, query)
+        self.assertIsNone(cli_protocol.parse_command("LOG").search_query)
 
     def test_bad_literal_arity_values_and_quotes_precede_repository_checks(self):
-        from mini_git.repository import ModelError, Repository
-
         for source in (
             "SEARCH",
             "SEARCH --",

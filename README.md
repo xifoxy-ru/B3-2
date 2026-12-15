@@ -57,7 +57,7 @@ python3 main.py
 | `DIFF <file1> <file2>` | 인자 2개, 외부 UTF-8 파일의 줄 단위 LCS 비교; INIT 불필요 |
 | `EXIT` 또는 `QUIT` | 인자 없음, 종료; INIT 불필요 |
 
-LOG/SEARCH만 옵션을 해석한다. `SEARCH --author="Alice Kim"`은 한 토큰이지만 `SEARCH --author Alice`, 옵션+query, 중복 옵션, `LOG --sort-by=DATE`는 `Invalid args`다. 따옴표로 `"--unknown"`을 감싸도 SEARCH의 예약 옵션 해석을 피할 수 없다. `SEARCH -- "--fix"`, `SEARCH -- "--author=Bob"`, `SEARCH -- --`는 각각 그 문자열을 keyword로 검색한다. 구분자 뒤에는 비어 있지 않은 query 문자열 정확히 하나만 허용하며, 여러 단어는 `SEARCH -- "PAYMENT login"`처럼 묶는다. 구분자는 SEARCH에서만 해석한다. 공개 `Command`의 두 필드는 유지하며 literal 모드의 `arguments`는 `("--", query)`다. 다른 명령에서는 `COMMIT --fix`, `BRANCH --author=x`처럼 옵션 모양 값도 일반 문자열이다.
+LOG/SEARCH만 옵션을 해석한다. `SEARCH --author="Alice Kim"`은 한 토큰이지만 `SEARCH --author Alice`, 옵션+query, 중복 옵션, `LOG --sort-by=DATE`는 `Invalid args`다. 따옴표로 `"--unknown"`을 감싸도 SEARCH의 예약 옵션 해석을 피할 수 없다. `SEARCH -- "--fix"`, `SEARCH -- "--author=Bob"`, `SEARCH -- --`는 각각 그 문자열을 keyword로 검색한다. 구분자 뒤에는 비어 있지 않은 query 문자열 정확히 하나만 허용하며, 여러 단어는 `SEARCH -- "PAYMENT login"`처럼 묶는다. 구분자는 SEARCH에서만 해석한다. 공개 생성자 `Command(verb, arguments)`는 원본 인자 튜플을 보관한다. literal 모드의 `arguments`는 `("--", query)`다. SEARCH 해석은 명령 생성 시 한 번 수행하며, 읽기 전용 `search_query`에 `("keyword", query)` 또는 `("author", name)`을 제공한다. 다른 명령의 `search_query`는 `None`이다. 다른 명령에서는 `COMMIT --fix`, `BRANCH --author=x`처럼 옵션 모양 값도 일반 문자열이다.
 
 LOG와 SEARCH는 현재 브랜치 도달 범위가 아닌 **전체 저장소**를 조회한다. keyword는 `message.split()`의 각 token을 `.lower()`한 집합으로 만들며 구두점을 제거하지 않는다. `login`과 `login,`은 다르다. query도 같은 방법으로 중복을 없애 교집합을 구하므로 `SEARCH "payment login login"`은 login과 payment를 모두 포함한 커밋을 찾는다. 단어 순서/연속 구문/부분문자열 검색이 아니다. 작성자 검색과 브랜치 이름은 case-sensitive다.
 
@@ -102,6 +102,8 @@ mini-git> ␠
 위 예시의 마지막 `␠`는 실제 프롬프트의 마지막 공백 한 글자를 눈에 보이게 표시한다. 그 뒤에는 줄바꿈이 없다.
 
 일반 커밋 행은 `commit H author=Q(author) timestamp=T message=Q(message)`이고 사용자 문자열·파일 줄은 `json.dumps(..., ensure_ascii=True)`의 Q로 표시한다. Unicode는 `\u....`, 따옴표와 제어문자는 escape되어 출력 행 경계를 보존한다. 기본 LOG가 비면 `No commits`, SEARCH가 비면 `No matches`, root의 조상이 없으면 `No ancestors`, 유효하지만 단절된 PATH는 `No path`다. 같은 노드의 PATH는 그 hash 하나다. 없는 hash는 빈 결과 대신 오류다.
+
+`execute_command`의 COMMIT과 MERGE 결과는 `CommitResult(commit, branch)`다. 생성에 성공하면 `commit`에 저장소의 불변 `Commit` 인스턴스가 들어가고, 같은 tip을 병합했으면 `commit`은 `None`이다. 커밋의 해시와 메시지는 `result.commit.hash`와 `result.commit.message`에서 읽는다. EXIT와 QUIT의 실행 결과는 `None`이다.
 
 ### 오류, 출력 채널과 종료
 
@@ -215,7 +217,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 loader 기준 95개 테스트는 불변 모델/allocator, parser·출력 채널, 고정 길이 ID를 쓰는 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 loader 기준 96개 테스트는 불변 모델/allocator, parser·출력 채널, 고정 길이 ID를 쓰는 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 
