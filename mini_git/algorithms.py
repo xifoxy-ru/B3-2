@@ -127,24 +127,14 @@ def ancestors(commits: Mapping[str, Commit], node: str) -> tuple[Commit, ...]:
     return creation_order(commits, reached)
 
 
-def _path_to_target(node: str, target: str, following: Mapping[str, str]) -> list[str]:
-    """Build one path iteratively from already selected next hops."""
-    path = [node]
-    while path[-1] != target:
-        path.append(following[path[-1]])
-    return path
-
-
 def shortest_path(
     commits: Mapping[str, Commit], first: str, second: str
 ) -> tuple[str, ...] | None:
-    """Undirected BFS, then choose next hops on decreasing-distance edges.
+    """Find the shortest path with the smallest sequence of repository IDs.
 
-    Only competing candidates build temporary full joined paths. A fixed prefix
-    preserves suffix comparison, even for variable/prefix/Unicode IDs. Graph/BFS
-    work is O(V+E); assembly/comparison is O(E*L) worst case, with O(V+E+L)
-    extra space, where L bounds a complete joined path's characters. No per-node
-    suffix strings, recursion or all-path enumeration are retained.
+    Fixed-width ASCII IDs make comparison by next ID equivalent to comparison
+    of complete paths joined with "->". Reverse BFS and path selection take
+    O(V + E) time, including the adjacency build, and O(V + E) space.
     """
     validate_text(first)
     validate_text(second)
@@ -160,29 +150,27 @@ def shortest_path(
             adjacency[parent].add(node)
     distances = {second: 0}
     pending = deque((second,))
-    levels = []
-    while pending:
+    while pending and first not in distances:
         node = pending.popleft()
-        levels.append(node)
         for neighbor in adjacency[node]:
             if neighbor not in distances:
                 distances[neighbor] = distances[node] + 1
                 pending.append(neighbor)
     if first not in distances:
         return None
-    following = {}
-    for node in levels[1:]:
-        next_node = None
-        for neighbor in adjacency[node]:
-            if distances[neighbor] == distances[node] - 1:
-                if next_node is None:
-                    next_node = neighbor
-                elif "->".join(
-                    _path_to_target(neighbor, second, following)
-                ) < "->".join(_path_to_target(next_node, second, following)):
-                    next_node = neighbor
-        following[node] = next_node
-    return tuple(_path_to_target(first, second, following))
+
+    # When BFS discovers the first endpoint, every closer layer is known.
+    path = [first]
+    node = first
+    while node != second:
+        previous_distance = distances[node] - 1
+        node = min(
+            neighbor
+            for neighbor in adjacency[node]
+            if distances.get(neighbor) == previous_distance
+        )
+        path.append(node)
+    return tuple(path)
 
 
 def line_diff(old: Sequence[str], new: Sequence[str]) -> tuple[tuple[str, str], ...]:

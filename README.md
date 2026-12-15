@@ -154,19 +154,19 @@ mini-git> ␠
 
 ## 탐색·역색인·정렬의 동작과 비용
 
-아래 비용은 일관된 DAG와 평균 hash lookup, 기본 cell/참조 연산을 기준으로 한다. 문자열 hash/비교·key 호출·메시지 처리와 출력 문자 수 비용은 별도로 포함해야 한다. `N,E`는 전체 노드/부모 edge 수, `A,E_A`는 도달 조상/edge, `C`는 검색 후보 수, `L`은 완성 경로 문자열의 최대 문자 수다.
+아래 비용은 일관된 DAG와 평균 hash lookup, 기본 cell/참조 연산을 기준으로 한다. 문자열 hash/비교·key 호출·메시지 처리와 출력 문자 수 비용은 별도로 포함해야 한다. `N,E`는 전체 노드/부모 edge 수, `A,E_A`는 도달 조상/edge, `C`는 검색 후보 수다.
 
 | 기능 | 핵심 알고리즘과 비용 |
 |---|---|
 | 기본 LOG | 저장소의 삽입 순서로 반환한다. 생성 sequence는 유일하게 증가하고 부모는 자식보다 먼저 공개된다. `O(N)` 시간과 결과 공간. |
 | ANCESTORS | 모든 parent 방향 도달 집합을 모아 자신 제외·중복 제거 후 직접 merge sort로 sequence 순서를 구한다. `O(A+E_A+A log A)` 시간, `O(A+E_A)` 임시 공간(도달 집합·pending parent 참조·정렬 배열). |
-| PATH | 부모 edge를 무방향 adjacency로 만들고 전체 도달 component의 BFS 거리와 최선의 다음 hop만 저장한다. 후보가 여럿일 때만 전체 남은 경로 문자열을 잠시 구성·비교한다. 그래프/BFS `O(N+E)` + 구성/비교 최악 `O(E×L)` 시간; 추가 공간 `O(N+E+L)` (`L`: 임시 완성 경로의 최대 문자 수). 모든 경로를 열거하지 않는다. |
+| PATH | 부모 edge를 무방향 인접 목록으로 만들고 도착점에서 BFS를 시작한다. 시작점을 발견하면 탐색을 마치고 거리가 1 줄어드는 이웃 중 가장 작은 ID를 이어 경로를 만든다. 인접 목록과 탐색·경로 복원을 포함해 최악 `O(N+E)` 시간과 공간. |
 | SEARCH | query split/lower/dedup·문자열 hash + 가장 작은 posting 복사/교집합 + 후보 lookup/sequence merge sort `O(C+C log C)`. 공간은 복사한 posting과 `O(C)` 정렬 결과/임시 배열. 전체 commits의 iterate/items/values/len이나 비후보 lookup 없이 동작한다. 없는 posting은 즉시 empty다. |
 | author SEARCH | 원형 author hash/정확 posting 조회 + 위 후보 정렬 비용. 대소문자 normalization이나 전체 저장소 scan이 없다. |
 | 옵션 LOG | 전체 N개를 복사하고 직접 merge sort로 `(timestamp, sequence)` 또는 `(author, sequence)` 오름차순 정렬한다. 선택키 우선이므로 부모보다 자식이 먼저일 수도 있다. |
 | DIFF | 입력 읽기/decoding + `(m+1)(n+1)` cells와 줄 equality 계산 + `O(m+n)` rows 생성. 줄 equality에는 문자열 길이 비용이 추가된다. full table + 입력/출력 문자 저장이 필요하며 한쪽 empty여도 배열·출력 비용이 있다. |
 
-PATH의 동률은 최소 edge 수 경로의 **완성 `H1->H2->...` 문자열** 사전순이다. 이웃 hash만 정렬하면 충분하지 않다. 합성 예에서 `a`는 `a!`보다 먼저지만 `s->a!->t`는 `s->a->t`보다 작다(`!`가 separator `-`보다 작음). 구현은 거리 감소 edge의 후보가 경쟁할 때 선택된 hop을 따라 전체 남은 경로를 반복문으로 구성·비교해 가변 길이/common-prefix/Unicode 및 separator가 포함된 ID에서도 올바른 결과를 고른다. 후보가 하나면 비교 문자열을 만들지 않고 다음 hop만 저장하며, 노드별 suffix 문자열은 보관하지 않는다. 최악 시간은 선형이라고 보장하지 않는다.
+PATH는 저장소가 발급하는 고정 길이 ASCII ID인 `c` + 16자리 소문자 hexadecimal을 기준으로 한다. 최단 경로가 여럿이면 완성된 `H1->H2->...` 문자열이 사전순으로 가장 앞선 경로를 반환한다. 모든 ID의 길이가 같으므로 두 경로가 처음 갈라지는 지점의 ID 비교가 전체 문자열의 순서를 결정한다. 역방향 BFS가 시작점을 발견할 때 도착점에 더 가까운 층의 거리는 이미 확정되어 있다. 각 단계에서 거리가 1 줄어드는 이웃 중 가장 작은 ID를 고르면 최단 거리와 동률 규칙을 함께 만족한다.
 
 SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. SEARCH와 ANCESTORS의 결과 순서는 후보의 생성 sequence만으로 결정된다. 저장소는 부모를 자식보다 먼저 생성하므로 결과에 함께 포함된 부모는 자식보다 먼저 나온다. SEARCH는 후보 ID만 읽고 자체 안정 merge sort로 정렬한다. 비후보 수가 늘어도 후보 조회 수는 늘지 않으며, posting 교집합과 후보 정렬 및 출력 비용은 별도로 든다.
 
@@ -215,7 +215,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m unittest discover -s tests -p 'test_*.py'
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-현재 loader 기준 98개 테스트는 불변 모델/allocator, parser·출력 채널, 특수 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
+현재 loader 기준 95개 테스트는 불변 모델/allocator, parser·출력 채널, 고정 길이 ID를 쓰는 DAG의 최단 경로 동률, 후보-only 검색, 정렬 안정성, MERGE·파일/error race와 측정 protocol을 검사한다. 통합 세션은 divergent branch→merge→LOG/PATH/ANCESTORS/두 검색/두 옵션 정렬/DIFF→오류 회복/다음 ID를 연결하며 실제 root subprocess에서 Unicode·따옴표·no echo·부분 DIFF 출력 없음·QUIT/EOF도 확인한다.
 
 측정 결과는 프로젝트 밖의 파일로 생성한다. 다음은 POSIX 환경의 외부 경로 예시이며 다른 환경에서는 존재하는 외부 디렉터리의 파일 경로를 지정한다. JSON에는 입력 digest, 환경, 원시 5회 값, 중앙값과 정확성 결과가 들어간다. 이 생성 파일은 소스 파일이 아니다.
 

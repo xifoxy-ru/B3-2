@@ -3,10 +3,12 @@
 import io
 import random
 import unittest
+from collections import deque
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from itertools import combinations
 from types import MappingProxyType
+from unittest.mock import patch
 
 from test_model import full
 
@@ -36,6 +38,10 @@ def view(entries):
     )
 
 
+def commit_id(sequence):
+    return f"c{sequence:016x}"
+
+
 def oracle(g, start, end):
     edges = {h: set() for h in g}
     for h, c in g.items():
@@ -58,20 +64,23 @@ def oracle(g, start, end):
 
 class Graph(unittest.TestCase):
     def test_roots_chain_branch_diamond_disconnected_same(self):
+        root, left, right, merge, isolated = map(commit_id, range(1, 6))
         g = view(
             [
-                ("r", (), 1),
-                ("a", ("r",), 2),
-                ("b", ("r",), 3),
-                ("d", ("a", "b"), 4),
-                ("isolated", (), 5),
+                (root, (), 1),
+                (left, (root,), 2),
+                (right, (root,), 3),
+                (merge, (left, right), 4),
+                (isolated, (), 5),
             ]
         )
-        self.assertEqual(tuple(c.hash for c in ancestors(g, "d")), ("r", "a", "b"))
-        self.assertEqual(ancestors(g, "r"), ())
-        self.assertEqual(shortest_path(g, "a", "b"), ("a", "d", "b"))
-        self.assertEqual(shortest_path(g, "r", "r"), ("r",))
-        self.assertIsNone(shortest_path(g, "d", "isolated"))
+        self.assertEqual(
+            tuple(c.hash for c in ancestors(g, merge)), (root, left, right)
+        )
+        self.assertEqual(ancestors(g, root), ())
+        self.assertEqual(shortest_path(g, left, right), (left, root, right))
+        self.assertEqual(shortest_path(g, root, root), (root,))
+        self.assertIsNone(shortest_path(g, merge, isolated))
 
     def test_candidate_mode_no_whole_scan(self):
         class Limited(dict):
@@ -88,59 +97,52 @@ class Graph(unittest.TestCase):
         self.assertEqual(creation_order(g, ("b", "a")), (g["a"], g["b"]))
         self.assertEqual(creation_order(g, ()), ())
 
-    def test_full_string_prefix_counterexamples(self):
-        for alternative, expected in [("a0", "a"), ("a!", "a!")]:
-            g = view(
-                [
-                    ("s", (), 1),
-                    (alternative, ("s",), 2),
-                    ("a", ("s",), 3),
-                    ("t", (alternative, "a"), 4),
-                ]
-            )
-            self.assertEqual(shortest_path(g, "s", "t"), ("s", expected, "t"))
-        self.assertLess("s->a->t", "s->a0->t")
-        self.assertLess("a", "a!")
-        self.assertLess("s->a!->t", "s->a->t")
+    def test_path_chooses_the_lowest_id_in_the_shortest_layer(self):
+        root, low, high, merge, tip = map(commit_id, (1, 10, 16, 255, 256))
         g = view(
             [
-                ("s", (), 1),
-                ("a->x", ("s",), 2),
-                ("a", ("s",), 3),
-                ("x", ("a",), 4),
-                ("t", ("a->x", "x"), 5),
+                (root, (), 1),
+                (low, (root,), 10),
+                (high, (root,), 16),
+                (merge, (high, low), 255),
+                (tip, (merge,), 256),
             ]
         )
-        self.assertEqual(shortest_path(g, "s", "t"), oracle(g, "s", "t"))
+        self.assertEqual(shortest_path(g, tip, root), (tip, merge, low, root))
+        self.assertEqual(shortest_path(g, root, tip), (root, low, merge, tip))
 
     def test_long_chain_is_iterative_in_both_directions(self):
-        hashes = tuple(f"node{i}" for i in range(2500))
+        hashes = tuple(map(commit_id, range(1, 2501)))
         g = view(
             [(h, (hashes[i - 1],) if i else (), i + 1) for i, h in enumerate(hashes)]
         )
         self.assertEqual(shortest_path(g, hashes[0], hashes[-1]), hashes)
         self.assertEqual(shortest_path(g, hashes[-1], hashes[0]), hashes[::-1])
 
-    def test_embedded_separator_candidates_match_full_path_oracle(self):
-        entries = [
-            ("s", (), 1),
-            ("a->x", ("s",), 2),
-            ("a", ("s",), 3),
-            ("a!", ("s",), 4),
-            ("한", ("s",), 5),
-            ("t", ("a->x", "a", "a!", "한"), 6),
-            ("isolated", (), 7),
-        ]
-        for ordered in (entries, list(reversed(entries))):
-            g = view([(h, tuple(reversed(p)), n) for h, p, n in ordered])
-            for start in g:
-                for end in g:
-                    self.assertEqual(
-                        shortest_path(g, start, end), oracle(g, start, end)
-                    )
+    def test_path_stops_bfs_when_the_start_is_discovered(self):
+        root, first, tail, tip = map(commit_id, range(1, 5))
+        g = view(
+            [
+                (root, (), 1),
+                (first, (root,), 2),
+                (tail, (root,), 3),
+                (tip, (tail,), 4),
+            ]
+        )
+        visited = []
+
+        class RecordingQueue(deque):
+            def popleft(self):
+                node = super().popleft()
+                visited.append(node)
+                return node
+
+        with patch("mini_git.algorithms.deque", RecordingQueue):
+            self.assertEqual(shortest_path(g, first, root), (first, root))
+        self.assertEqual(visited, [root])
 
     def test_exhaustive_64_small_dags_all_1024_pairs(self):
-        hashes = ("s", "a", "a!", "t")
+        hashes = tuple(map(commit_id, range(1, 5)))
         possible = tuple(combinations(range(4), 2))
         for mask in range(64):
             parents = [[] for _ in hashes]
@@ -156,20 +158,21 @@ class Graph(unittest.TestCase):
                         (mask, start, end),
                     )
 
-    def test_three_parents_unicode_and_edge_permutations(self):
+    def test_three_parents_and_edge_permutations(self):
+        root, left, right, other, merge = map(commit_id, range(1, 6))
         entries = [
-            ("s", (), 1),
-            ("a", ("s",), 2),
-            ("aa", ("s",), 3),
-            ("한", ("s",), 4),
-            ("t", ("a", "aa", "한"), 5),
+            (root, (), 1),
+            (left, (root,), 2),
+            (right, (root,), 3),
+            (other, (), 4),
+            (merge, (left, right, other), 5),
         ]
         g = view(entries)
         reversed_g = view(
             list(reversed([(h, tuple(reversed(p)), n) for h, p, n in entries]))
         )
         self.assertEqual(
-            tuple(c.hash for c in ancestors(g, "t")), ("s", "a", "aa", "한")
+            tuple(c.hash for c in ancestors(g, merge)), (root, left, right, other)
         )
         for start in g:
             for end in g:
