@@ -228,12 +228,18 @@ class IndexedSearch(unittest.TestCase):
         b = r.commit("x z")
         r.switch("feature")
         c = r.commit("y")
-        d = r._create_node("X y x", (b.hash, c.hash))
+        d = r.merge("main")
+        self.assertEqual(d.parents, (c.hash, b.hash))
         self.assertEqual(
             dict(r.keyword_index),
             {
-                "x": frozenset((a.hash, b.hash, d.hash)),
-                "y": frozenset((a.hash, c.hash, d.hash)),
+                "x": frozenset((a.hash, b.hash)),
+                "y": frozenset((a.hash, c.hash)),
+                "merge": frozenset((d.hash,)),
+                "branch": frozenset((d.hash,)),
+                '"main"': frozenset((d.hash,)),
+                "into": frozenset((d.hash,)),
+                '"feature"': frozenset((d.hash,)),
                 "z": frozenset((b.hash,)),
             },
         )
@@ -242,7 +248,10 @@ class IndexedSearch(unittest.TestCase):
         )
         before = full(r)
         self.assertEqual(
-            ids(search_keywords(r.commits, r.keyword_index, "y x")), (a.hash, d.hash)
+            ids(search_keywords(r.commits, r.keyword_index, "y x")), (a.hash,)
+        )
+        self.assertEqual(
+            ids(search_keywords(r.commits, r.keyword_index, "merge branch")), (d.hash,)
         )
         for line in [
             "SEARCH x",

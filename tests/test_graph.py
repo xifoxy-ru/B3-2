@@ -210,7 +210,9 @@ class Graph(unittest.TestCase):
         a = r.commit("a")
         r.switch("dev")
         b = r.commit("b")
-        d = r._create_node("d", (a.hash, b.hash))
+        r.switch("main")
+        d = r.merge("dev")
+        self.assertEqual(d.parents, (a.hash, b.hash))
         before = full(r)
         for source in ("LOG", "ANCESTORS " + d.hash, "PATH " + a.hash + " " + b.hash):
             self.assertIsInstance(

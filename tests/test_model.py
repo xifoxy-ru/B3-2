@@ -62,11 +62,9 @@ class ModelTests(unittest.TestCase):
     def test_uninitialized_and_value_precedence(self):
         r = Repository(clock=lambda: T)
         self.assertEqual(full(r), (None, None, {}, {}, {}, {}, 1))
-        for op in (r.commit, r.branch, r.switch):
+        for op in (r.commit, r.merge, r.branch, r.switch):
             self.reject(r, "Repository not initialized", op, "x")
             self.reject(r, "Invalid args", op, "")
-        self.reject(r, "Invalid args", r._create_node, "m", [None])
-        self.reject(r, "Repository not initialized", r._create_node, "m", ["missing"])
         self.assertEqual(r.next_sequence, 1)
 
     def test_init_unborn_and_reinit(self):
@@ -137,38 +135,29 @@ class ModelTests(unittest.TestCase):
         self.reject(r, 'Branch already exists: "Feature"', r.branch, "Feature")
         self.assertEqual(r.commit("next").hash, H4)
 
-    def test_general_creation_zero_one_three_parents_and_dag(self):
+    def test_public_creation_preserves_parent_order_and_dag(self):
         r = self.repo()
-        a = r._create_node("a", [])
-        b = r._create_node("b", [a.hash])
-        c = r._create_node("c", [])
-        supplied = [c.hash, a.hash, b.hash]
-        d = r._create_node("d", supplied)
-        supplied.clear()
-        self.assertEqual(d.parents, (H3, H1, H2))
+        r.commit("root")
+        r.branch("feature")
+        r.commit("main")
+        r.switch("feature")
+        r.commit("feature")
+        merged = r.merge("main")
+        self.assertEqual((merged.hash, merged.parents), (H4, (H3, H2)))
         self.assertEqual(
             {h: node.parents for h, node in r.commits.items()},
-            {H1: (), H2: (H1,), H3: (), H4: (H3, H1, H2)},
+            {H1: (), H2: (H1,), H3: (H1,), H4: (H3, H2)},
         )
         for node in r.commits.values():
             for parent in node.parents:
                 self.assertIn(parent, r.commits)
                 self.assertLess(r.commits[parent].sequence, node.sequence)
 
-    def test_unknown_duplicate_parent_errors_and_continuation(self):
-        r = self.repo()
-        r.commit("a")
-        self.reject(r, 'Unknown commit: "missing"', r._create_node, "bad", ["missing"])
-        self.reject(r, "Invalid args", r._create_node, "bad", [H1, H1])
-        self.reject(r, "Invalid args", r._create_node, "bad", H1)
-        self.reject(
-            r,
-            "Unknown commit: " + json.dumps('한 "x"', ensure_ascii=True),
-            r._create_node,
-            "bad",
-            ['한 "x"'],
-        )
-        self.assertEqual(r.commit("good").hash, H2)
+    def test_public_commit_constructor_rejects_invalid_parents(self):
+        for parents in ("p", [None], ["p", "p"], ["bad\t"]):
+            with self.subTest(parents=parents):
+                with self.assertRaisesRegex(ModelError, "^Invalid args$"):
+                    Commit("fixture", "m", "A", TS, parents, 1)
 
     def test_immutable_commit_and_live_repository_collections(self):
         supplied = ["p"]
@@ -241,7 +230,7 @@ class ModelTests(unittest.TestCase):
     def test_invalid_values_and_escaped_names_preserved(self):
         r = self.repo()
         for invalid in (None, 4, True, [], "", "  ", "\x00x", "x\x7f", "x\x85", "x\t"):
-            for op in (r.init, r.branch, r.switch, r.commit):
+            for op in (r.init, r.branch, r.switch, r.commit, r.merge):
                 self.reject(r, "Invalid args", op, invalid)
         r.commit("seed")
         name = ' 한 글 " \\ Name '
@@ -263,19 +252,22 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(r.commit("  Keep CASE  ").message, "  Keep CASE  ")
 
     def test_exhaustion_boundary_and_target_precedence(self):
-        r = self.repo(allocator_start=MAX_SEQUENCE)
+        r = self.repo(allocator_start=MAX_SEQUENCE - 1)
+        r.commit("root")
+        r.branch("other")
         last = r.commit("last")
         self.assertEqual(last.hash, "cffffffffffffffff")
         self.assertEqual(last.sequence, MAX_SEQUENCE)
         self.assertEqual(r.next_sequence, MAX_SEQUENCE + 1)
+        self.reject(r, "Invalid args", r.commit, "")
+        self.reject(r, "Invalid args", r.merge, "")
         self.reject(r, "Hash space exhausted", r.commit, "extra")
-        self.reject(
-            r, 'Unknown commit: "missing"', r._create_node, "extra", ["missing"]
-        )
-        self.reject(r, "Invalid args", r._create_node, "extra", [last.hash, last.hash])
+        self.reject(r, 'Unknown branch: "missing"', r.merge, "missing")
+        self.reject(r, "Hash space exhausted", r.merge, "other")
         r.branch("tip")
         before = full(r)
-        r.switch("main")
+        self.assertIsNone(r.merge("main"))
+        self.assertIsNone(r.merge("tip"))
         self.assertEqual(full(r), before)
         for start in (0, -1, True, 1.0, MAX_SEQUENCE + 2):
             with self.assertRaises(ModelError):
@@ -342,7 +334,9 @@ class ModelTests(unittest.TestCase):
         r = Repository(clock=clock, allocator_start=MAX_SEQUENCE + 1)
         r.init("A")
         self.reject(r, "Hash space exhausted", r.commit, "x")
-        self.reject(r, 'Unknown commit: "unknown"', r._create_node, "x", ["unknown"])
+        self.reject(r, "Invalid args", r.merge, None)
+        self.reject(r, 'Unknown branch: "unknown"', r.merge, "unknown")
+        self.reject(r, "No commits yet", r.merge, "main")
         self.assertEqual(calls, [])
 
     def test_quiet_import_without_state_instantiation_or_stdin(self):

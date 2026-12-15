@@ -181,13 +181,13 @@ SEARCH의 token AND는 가장 작은 posting부터 후보를 좁힌다. SEARCH�
 
 ### 상태 생성 비용
 
-hash→commit 조회는 평균 hash lookup이다. 저장소는 live mutable dict와 set postings를 직접 소유한다. COMMIT/MERGE는 전체 mapping이나 기존 posting을 복사하지 않고 새 hash를 add한다. 메시지 split/lower/hash, 부모·문자열 validation과 새 token 수에 비례하는 비용은 남는다. BRANCH는 tip 하나를 추가하고 SWITCH는 HEAD를 변경한다. Commit과 parents는 불변이다.
+hash→commit 조회는 평균 hash lookup이다. 저장소는 live mutable dict와 set postings를 직접 소유한다. COMMIT/MERGE는 전체 mapping이나 기존 posting을 복사하지 않고 새 hash를 add한다. 공개 COMMIT과 MERGE는 입력을 검사하고 현재 브랜치와 대상 브랜치의 tip에서 부모를 결정한다. 새 기록을 준비할 때는 Commit 값 검사, 메시지 split/lower/hash와 새 token 수에 비례하는 비용이 든다. BRANCH는 tip 하나를 추가하고 SWITCH는 HEAD를 변경한다. Commit과 parents는 불변이다.
 
 | 모델 API | 현재 계약 |
 | --- | --- |
 | user/head/branches/commits/keyword_index/author_index/next_sequence | 직접 접근 가능한 현재 상태; mapping과 posting 별칭은 이후 변경을 관찰한다. 호출자는 저장소 소유 값을 직접 변경하지 않아야 한다. |
 | RepositorySnapshot / snapshot() | 제거됨; 시점별 불변 snapshot API나 호환 shim은 제공하지 않는다. 저장소를 저장해 두던 호출자는 필요한 값을 직접 분리해야 한다. |
-| 생성 실패 | 입력·부모·초기화·용량 검사와 clock/Commit/token 준비를 모든 저장소 쓰기보다 먼저 수행한다. 이 단계의 실패와 정상 거부는 상태 및 다음 ID를 보존한다. |
+| 생성 실패 | 공개 입력·초기화·브랜치 상태 검사, ID 용량 검사와 clock/Commit/token 준비를 모든 저장소 쓰기보다 먼저 수행한다. 이 단계의 실패와 정상 거부는 상태 및 다음 ID를 보존한다. |
 | 생성 중 내부 실패 | in-place update 중 임의 메모리 할당 실패·비동기 중단의 rollback 또는 동시 접근 안전성은 보장하지 않는다. |
 
 기존 snapshot 클래스 import/pickle 및 _state/_readonly/_seal_owned 내부 접근은 더 이상 지원하지 않는다. Repository 인스턴스의 pickle 호환성은 제공하지 않는다. 모듈 import는 저장소를 생성하거나 입력을 읽지 않는다.

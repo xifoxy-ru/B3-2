@@ -4,7 +4,7 @@ import json
 import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Sequence
+from typing import Callable
 
 MAX_SEQUENCE = (1 << 64) - 1
 
@@ -142,7 +142,7 @@ class Repository:
         validate_text(message)
         self._require_init()
         tip = self.branches[self.head]
-        return self._create_node(message, () if tip is None else (tip,))
+        return self._append_commit(message, () if tip is None else (tip,))
 
     def merge(self, target: str) -> Commit | None:
         """Create ordered current/target parents, or successful same-tip no-op.
@@ -159,32 +159,17 @@ class Repository:
         target_tip = self.branches[target]
         if current_tip is None or target_tip is None:
             raise ModelError("No commits yet")
-        if target == self.head or target_tip == current_tip:
+        if target_tip == current_tip:
             return None
         message = "Merge branch " + quote(target) + " into " + quote(self.head)
-        return self._create_node(message, (current_tip, target_tip))
+        return self._append_commit(message, (current_tip, target_tip))
 
-    def _create_node(self, message: str, parents: Sequence[str]) -> Commit:
-        """Validate parents and prepare fallible inputs before in-place updates.
+    def _append_commit(self, message: str, parents: tuple[str, ...]) -> Commit:
+        """Prepare and publish one commit from the validated operation's inputs.
 
-        This internal general constructor is not a fixture mutation API. It uses
-        the current user, normal allocator and clock, advances the current tip,
-        and cannot rewrite a node or inject an arbitrary hash/author/edge.
+        The caller has initialized the repository and taken parent IDs from its
+        own branch tips. Commit retains validation of its public metadata API.
         """
-        validate_text(message)
-        if not isinstance(parents, (tuple, list)):
-            raise ModelError("Invalid args")
-        parent_ids = tuple(parents)
-        for parent in parent_ids:
-            validate_text(parent)
-        self._require_init()
-        seen = set()
-        for parent in parent_ids:
-            if parent in seen:
-                raise ModelError("Invalid args")
-            if parent not in self.commits:
-                raise ModelError("Unknown commit: " + quote(parent))
-            seen.add(parent)
         if self.next_sequence > MAX_SEQUENCE:
             raise ModelError("Hash space exhausted")
         sequence = self.next_sequence
@@ -193,7 +178,7 @@ class Repository:
             message,
             self.user,
             _timestamp(self._clock()),
-            parent_ids,
+            parents,
             sequence,
         )
         tokens = message_tokens(message)
