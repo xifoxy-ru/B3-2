@@ -6,75 +6,6 @@ from typing import AbstractSet, Callable, Mapping, Sequence
 from .repository import Commit, ModelError, message_tokens, quote, validate_text
 
 
-def _heap_push(heap: list[tuple[int, str]], entry: tuple[int, str]) -> None:
-    """Insert one ready key into the private binary min-heap."""
-    heap.append(entry)
-    index = len(heap) - 1
-    while index:
-        parent = (index - 1) // 2
-        if not entry < heap[parent]:
-            break
-        heap[index] = heap[parent]
-        index = parent
-    heap[index] = entry
-
-
-def _heap_pop(heap: list[tuple[int, str]]) -> tuple[int, str]:
-    """Remove the minimum ready key; callers supply a nonempty heap."""
-    minimum = heap[0]
-    last = heap.pop()
-    if heap:
-        index = 0
-        while 2 * index + 1 < len(heap):
-            child = 2 * index + 1
-            right = child + 1
-            if right < len(heap) and heap[right] < heap[child]:
-                child = right
-            if not heap[child] < last:
-                break
-            heap[index] = heap[child]
-            index = child
-        heap[index] = last
-    return minimum
-
-
-def topological_order(
-    commits: Mapping[str, Commit],
-    candidates: Sequence[str] | AbstractSet[str] | None = None,
-) -> tuple[Commit, ...]:
-    """Kahn order on the induced view, selecting the lowest available sequence.
-
-    Private binary min-heap entries use hash as a deterministic tie for equal
-    sequences. Candidate mode accesses only candidate nodes and their parents.
-    Cost O(V + E + V log V), with additional hash comparison costs on ties;
-    O(V + E) temporary space. Inputs are consistent immutable DAG views.
-    """
-    included = set(commits) if candidates is None else set(candidates)
-    indegree = {}
-    children = {node: [] for node in included}
-    available = []
-    for node in included:
-        count = 0
-        for parent in commits[node].parents:
-            if parent in included:
-                count += 1
-                children[parent].append(node)
-        indegree[node] = count
-        if count == 0:
-            _heap_push(available, (commits[node].sequence, node))
-    output = []
-    while available:
-        _, node = _heap_pop(available)
-        output.append(commits[node])
-        for child in children[node]:
-            indegree[child] -= 1
-            if indegree[child] == 0:
-                _heap_push(available, (commits[child].sequence, child))
-    if len(output) != len(included):
-        raise ValueError("Graph must be acyclic")
-    return tuple(output)
-
-
 def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list:
     """Return a stable ascending copy, comparing only keys via <.
 
@@ -110,12 +41,10 @@ def merge_sort(values: Sequence, *, key: Callable = lambda value: value) -> list
 def creation_order(
     commits: Mapping[str, Commit], candidates: Sequence[str] | AbstractSet[str]
 ) -> tuple[Commit, ...]:
-    """Order only selected normal Repository nodes by increasing creation sequence.
+    """Read selected commits and order them by increasing creation sequence.
 
-    Repository publishes parents before children with unique increasing sequences,
-    so this equals Kahn order on every induced subset. Generic DAG callers must
-    keep topological_order: arbitrary/equal sequences need not have this property.
-    O(C + C log C) time and O(C) temporary space; no parent/store scan.
+    Repository assigns unique sequences and publishes parents before children.
+    O(C + C log C) time and O(C) temporary space for C candidates.
     """
     return tuple(
         merge_sort(
@@ -147,18 +76,8 @@ def search_keywords(
     commits: Mapping[str, Commit],
     keyword_index: Mapping[str, AbstractSet[str]],
     query: str,
-    *,
-    order: Callable | None = None,
 ) -> tuple[Commit, ...]:
-    """AND whole split/lower/dedup tokens and order their induced DAG.
-
-    Missing postings return immediately. Intersect smallest posting first,
-    then only candidate lookups/parents are visited; never scan commits.
-    Optional order selects the normal Repository creation-order path; the
-    default retains generic induced-DAG ordering.
-    Cost includes query text/hash work, posting intersection and candidate
-    graph O(C + parent references + C log C), not constant-time search.
-    """
+    """Intersect whole-token postings and order only the matching commits."""
     validate_text(query)
     postings = []
     for token in message_tokens(query):
@@ -172,29 +91,20 @@ def search_keywords(
         candidates.intersection_update(posting)
         if not candidates:
             return ()
-    order_commits = topological_order if order is None else order
-    return order_commits(commits, frozenset(candidates))
+    return creation_order(commits, candidates)
 
 
 def search_author(
     commits: Mapping[str, Commit],
     author_index: Mapping[str, AbstractSet[str]],
     author: str,
-    *,
-    order: Callable | None = None,
 ) -> tuple[Commit, ...]:
-    """Exact original author posting lookup plus candidate induced-DAG order.
-
-    Optional order selects normal creation order; default is generic Kahn.
-    No lower/casefold/normalization or whole-store scan. O(author hash cost
-    + C + candidate parent references + C log C) time, candidate graph space.
-    """
+    """Look up the exact author and order only their matching commits."""
     validate_text(author)
     candidates = author_index.get(author, frozenset())
     if not candidates:
         return ()
-    order_commits = topological_order if order is None else order
-    return order_commits(commits, candidates)
+    return creation_order(commits, candidates)
 
 
 def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
@@ -203,14 +113,8 @@ def _known_commit(commits: Mapping[str, Commit], node: str) -> None:
         raise ModelError("Unknown commit: " + quote(node))
 
 
-def ancestors(
-    commits: Mapping[str, Commit], node: str, *, order: Callable | None = None
-) -> tuple[Commit, ...]:
-    """Collect parent reachability, excluding self; order its induced graph.
-
-    Traversal O(A + E_A), plus selected ordering; no repository mutation.
-    Generic Kahn is the default; normal Repository may supply creation_order.
-    """
+def ancestors(commits: Mapping[str, Commit], node: str) -> tuple[Commit, ...]:
+    """Collect distinct ancestors and order them by creation sequence."""
     _known_commit(commits, node)
     reached = set()
     pending = list(commits[node].parents)
@@ -220,8 +124,7 @@ def ancestors(
             reached.add(parent)
             pending.extend(commits[parent].parents)
     reached.discard(node)
-    order_commits = topological_order if order is None else order
-    return order_commits(commits, reached)
+    return creation_order(commits, reached)
 
 
 def _path_to_target(node: str, target: str, following: Mapping[str, str]) -> list[str]:

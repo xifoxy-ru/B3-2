@@ -6,13 +6,11 @@ import sys
 
 from .algorithms import (
     ancestors,
-    creation_order,
     line_diff,
     merge_sort,
     search_author,
     search_keywords,
     shortest_path,
-    topological_order,
 )
 from .cli_protocol import (
     BranchResult,
@@ -85,7 +83,6 @@ def execute_command(repo: Repository, command: Command) -> Result:
             return MergeUnchangedResult()
         return CommitResult(node.hash, branch, node.message)
 
-    order = creation_order if isinstance(repo, Repository) else None
     if verb == "LOG":
         if args:
             if args[0] == "--sort-by=date":
@@ -95,31 +92,21 @@ def execute_command(repo: Repository, command: Command) -> Result:
             return CommitListResult(
                 verb, merge_sort(tuple(repo.commits.values()), key=sort_key)
             )
-        return CommitListResult(
-            verb,
-            tuple(repo.commits.values())
-            if order is not None
-            else topological_order(repo.commits),
-        )
+        return CommitListResult(verb, tuple(repo.commits.values()))
     if verb == "SEARCH":
         if args[0] == "--":
-            rows = search_keywords(
-                repo.commits, repo.keyword_index, args[1], order=order
-            )
+            rows = search_keywords(repo.commits, repo.keyword_index, args[1])
         elif args[0].startswith("--author="):
             rows = search_author(
                 repo.commits,
                 repo.author_index,
                 args[0][len("--author=") :],
-                order=order,
             )
         else:
-            rows = search_keywords(
-                repo.commits, repo.keyword_index, args[0], order=order
-            )
+            rows = search_keywords(repo.commits, repo.keyword_index, args[0])
         return CommitListResult(verb, rows)
     if verb == "ANCESTORS":
-        return CommitListResult(verb, ancestors(repo.commits, args[0], order=order))
+        return CommitListResult(verb, ancestors(repo.commits, args[0]))
     if verb == "PATH":
         return PathResult(shortest_path(repo.commits, *args))
     if verb == "INIT":

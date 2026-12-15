@@ -5,9 +5,8 @@ import random
 import unittest
 from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
-from itertools import combinations, permutations
+from itertools import combinations
 from types import MappingProxyType
-from unittest.mock import patch
 
 from test_model import full
 
@@ -15,7 +14,6 @@ from mini_git.algorithms import (
     ancestors,
     creation_order,
     shortest_path,
-    topological_order,
 )
 from mini_git.cli import execute_command, run_repl
 from mini_git.cli_protocol import (
@@ -59,82 +57,6 @@ def oracle(g, start, end):
 
 
 class Graph(unittest.TestCase):
-    def test_generic_ready_min_against_direct_parent_reference(self):
-        def reference(graph, candidates):
-            remaining = set(candidates)
-            emitted = set()
-            output = []
-            while remaining:
-                ready = [
-                    h
-                    for h in remaining
-                    if all(
-                        p not in candidates or p in emitted for p in graph[h].parents
-                    )
-                ]
-                if not ready:
-                    raise ValueError("Graph must be acyclic")
-                chosen = min(ready, key=lambda h: (graph[h].sequence, h))
-                output.append(graph[chosen])
-                remaining.remove(chosen)
-                emitted.add(chosen)
-            return tuple(output)
-
-        dynamic = view(
-            [
-                ("z", (), 9),
-                ("a", ("z",), 1),
-                ("a!", (), 4),
-                ("aa", ("a",), 2),
-                ("한", (), 4),
-            ]
-        )
-        for candidates in permutations(("a", "aa", "a!", "한")):
-            actual = topological_order(dynamic, candidates)
-            self.assertEqual(actual, reference(dynamic, set(candidates)))
-            self.assertTrue(all(c is dynamic[c.hash] for c in actual))
-        for seed in range(10):
-            rng = random.Random(seed)
-            hashes = tuple(f"n{i}" for i in range(80))
-            graph = view(
-                [
-                    (
-                        h,
-                        tuple(p for p in hashes[:i] if rng.randrange(20) == 0),
-                        rng.randrange(1, 12),
-                    )
-                    for i, h in enumerate(hashes)
-                ]
-            )
-            for candidates in (hashes, hashes[::-1], hashes[::2], ()):
-                self.assertEqual(
-                    topological_order(graph, candidates),
-                    reference(graph, set(candidates)),
-                )
-            self.assertEqual(topological_order(graph), reference(graph, set(hashes)))
-        wide = view(
-            [
-                (h, (), 1)
-                for h in ("a", "a!", "aa", "한") + tuple(f"w{i}" for i in range(256))
-            ]
-        )
-        self.assertEqual(topological_order(wide), reference(wide, set(wide)))
-
-    def test_empty_cycles_induced_edges_and_missing_candidates(self):
-        self.assertEqual(topological_order(view([])), ())
-        graph = view([("x", ("y",), 1), ("y", ("x",), 2), ("ok", (), 3)])
-        for candidates in (None, ("x", "y"), ("ok", "x", "y")):
-            with self.assertRaises(ValueError) as caught:
-                topological_order(graph, candidates)
-            self.assertEqual(str(caught.exception), "Graph must be acyclic")
-        self.assertEqual(topological_order(graph, ("x",)), (graph["x"],))
-        self.assertEqual(topological_order(graph, ()), ())
-        with self.assertRaises(KeyError) as caught:
-            topological_order(graph, ("missing",))
-        self.assertEqual(caught.exception.args, ("missing",))
-        absent_parent = view([("child", ("outside",), 1)])
-        self.assertEqual(topological_order(absent_parent), (absent_parent["child"],))
-
     def test_roots_chain_branch_diamond_disconnected_same(self):
         g = view(
             [
@@ -145,30 +67,11 @@ class Graph(unittest.TestCase):
                 ("isolated", (), 5),
             ]
         )
-        self.assertEqual(
-            tuple(c.hash for c in topological_order(g)),
-            ("r", "a", "b", "d", "isolated"),
-        )
         self.assertEqual(tuple(c.hash for c in ancestors(g, "d")), ("r", "a", "b"))
         self.assertEqual(ancestors(g, "r"), ())
         self.assertEqual(shortest_path(g, "a", "b"), ("a", "d", "b"))
         self.assertEqual(shortest_path(g, "r", "r"), ("r",))
         self.assertIsNone(shortest_path(g, "d", "isolated"))
-
-    def test_availability_induced_order_and_sequence_ties(self):
-        g = view([("r", (), 9), ("a", ("r",), 1), ("b", (), 4), ("c", ("a",), 2)])
-        self.assertEqual(
-            tuple(c.hash for c in topological_order(g)), ("b", "r", "a", "c")
-        )
-        self.assertEqual(
-            tuple(c.hash for c in topological_order(g, ("c", "a", "b"))),
-            ("a", "c", "b"),
-        )
-        self.assertEqual(tuple(c.hash for c in ancestors(g, "c")), ("r", "a"))
-        equal = view([("z", (), 1), ("a", (), 1), ("c", ("a", "z"), 1)])
-        self.assertEqual(
-            tuple(c.hash for c in topological_order(equal)), ("a", "z", "c")
-        )
 
     def test_candidate_mode_no_whole_scan(self):
         class Limited(dict):
@@ -182,7 +85,8 @@ class Graph(unittest.TestCase):
                 raise AssertionError("whole scan")
 
         g = Limited(view([("r", (), 1), ("a", ("r",), 2), ("b", (), 3)]))
-        self.assertEqual(tuple(c.hash for c in topological_order(g, ("a",))), ("a",))
+        self.assertEqual(creation_order(g, ("b", "a")), (g["a"], g["b"]))
+        self.assertEqual(creation_order(g, ()), ())
 
     def test_full_string_prefix_counterexamples(self):
         for alternative, expected in [("a0", "a"), ("a!", "a!")]:
@@ -267,10 +171,6 @@ class Graph(unittest.TestCase):
         self.assertEqual(
             tuple(c.hash for c in ancestors(g, "t")), ("s", "a", "aa", "한")
         )
-        self.assertEqual(
-            tuple(c.hash for c in topological_order(g)),
-            tuple(c.hash for c in topological_order(reversed_g)),
-        )
         for start in g:
             for end in g:
                 self.assertEqual(shortest_path(g, start, end), oracle(g, start, end))
@@ -346,40 +246,35 @@ class Graph(unittest.TestCase):
                     repo.commit("match" if i % 2 else "other")
             graph = repo.commits
             hashes = tuple(graph)
-            self.assertEqual(tuple(graph.values()), topological_order(graph))
             for _ in range(40):
                 subset = frozenset(h for h in hashes if rng.randrange(2))
-                self.assertEqual(
-                    creation_order(graph, subset), topological_order(graph, subset)
-                )
-            expected_ancestors = {h: ancestors(graph, h) for h in hashes}
+                expected = tuple(node for node in graph.values() if node.hash in subset)
+                self.assertEqual(creation_order(graph, subset), expected)
             before = full(repo)
-            with (
-                patch(
-                    "mini_git.algorithms.topological_order",
-                    side_effect=AssertionError("Kahn"),
-                ),
-                patch(
-                    "mini_git.cli.topological_order", side_effect=AssertionError("Kahn")
-                ),
-            ):
-                self.assertEqual(
-                    execute_command(repo, parse_command("LOG")).commits,
-                    tuple(graph.values()),
+            self.assertEqual(
+                execute_command(repo, parse_command("LOG")).commits,
+                tuple(graph.values()),
+            )
+            for h in hashes:
+                reachable = set(graph[h].parents)
+                for node in reversed(tuple(graph.values())):
+                    if node.hash in reachable:
+                        reachable.update(node.parents)
+                expected = tuple(
+                    node for node in graph.values() if node.hash in reachable
                 )
-                for h in hashes:
-                    self.assertEqual(
-                        execute_command(repo, parse_command("ANCESTORS " + h)).commits,
-                        expected_ancestors[h],
-                    )
-                for source, subset in [
-                    ("SEARCH match", repo.keyword_index["match"]),
-                    ("SEARCH --author=A", repo.author_index["A"]),
-                ]:
-                    self.assertEqual(
-                        execute_command(repo, parse_command(source)).commits,
-                        creation_order(graph, subset),
-                    )
+                self.assertEqual(
+                    execute_command(repo, parse_command("ANCESTORS " + h)).commits,
+                    expected,
+                )
+            for source, subset in [
+                ("SEARCH match", repo.keyword_index["match"]),
+                ("SEARCH --author=A", repo.author_index["A"]),
+            ]:
+                expected = tuple(node for node in graph.values() if node.hash in subset)
+                self.assertEqual(
+                    execute_command(repo, parse_command(source)).commits, expected
+                )
             self.assertEqual(full(repo), before)
 
     def test_immutable_results_views_and_exact_unicode_rows(self):

@@ -10,12 +10,10 @@ from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import patch
 
 from test_model import full
 
 from mini_git.algorithms import (
-    creation_order,
     insertion_sort,
     merge_sort,
     search_author,
@@ -154,7 +152,7 @@ class IndexedSearch(unittest.TestCase):
             self.assertEqual(search_author(absent, authors, "Nobody"), ())
             self.assertEqual(absent.lookups, [])
 
-    def test_normal_candidate_order_no_kahn_or_store_scan(self):
+    def test_cli_candidate_order_reads_each_match_once(self):
         commits, keywords, authors = fixtures()
 
         for hidden_count in (0, 10000):
@@ -169,52 +167,40 @@ class IndexedSearch(unittest.TestCase):
             repo.keyword_index = keywords
             repo.author_index = authors
             repo.init("A")
-            with patch(
-                "mini_git.algorithms.topological_order",
-                side_effect=AssertionError("Kahn"),
-            ):
-                for line, allowed, expected in [
-                    ('SEARCH "payment login"', ("s2", "s3"), ("s2", "s3")),
-                    ("SEARCH --author=Alice", ("s1", "s3"), ("s1", "s3")),
-                    ("SEARCH missing", (), ()),
-                    ("SEARCH --author=Nobody", (), ()),
-                ]:
+            for line, allowed, expected in [
+                ('SEARCH "payment login"', ("s2", "s3"), ("s2", "s3")),
+                ("SEARCH --author=Alice", ("s1", "s3"), ("s1", "s3")),
+                ("SEARCH missing", (), ()),
+                ("SEARCH --author=Nobody", (), ()),
+            ]:
+                with self.subTest(line=line, hidden_count=hidden_count):
                     repo.commits = NoScan(data, frozenset(allowed))
                     self.assertEqual(
                         ids(execute_command(repo, parse_command(line)).commits),
                         expected,
                     )
-                    self.assertEqual(set(repo.commits.lookups), set(allowed))
+                    self.assertCountEqual(repo.commits.lookups, allowed)
 
-                    self.assertLessEqual(len(repo.commits.lookups), len(allowed))
-            direct = NoScan(data, frozenset(("s2", "s3")))
-            self.assertEqual(
-                ids(search_keywords(direct, keywords, "payment", order=creation_order)),
-                ("s2", "s3"),
-            )
-            self.assertLessEqual(len(direct.lookups), 2)
-
-    def test_generic_search_keeps_inverse_equal_and_variable_hash_order(self):
+    def test_log_uses_insertion_order_and_search_uses_sequence(self):
         nodes = [
-            Commit("long-parent", "x", "A", T, (), 9),
-            Commit("a!", "x", "A", T, ("long-parent",), 1),
-            Commit("a", "x", "A", T, (), 1),
-            Commit("a->x", "x", "A", T, ("a!",), 2),
+            Commit("one", "x", "A", T, (), 1),
+            Commit("two", "x", "A", T, ("one",), 2),
+            Commit("three", "x", "A", T, ("two",), 3),
         ]
         graph = MappingProxyType({node.hash: node for node in reversed(nodes)})
         posting = frozenset(graph)
-        expected = ("a", "long-parent", "a!", "a->x")
-        self.assertEqual(ids(search_keywords(graph, {"x": posting}, "x")), expected)
-        self.assertEqual(ids(search_author(graph, {"A": posting}, "A")), expected)
-        fake = SimpleNamespace(
+        repo = SimpleNamespace(
             commits=graph,
             keyword_index={"x": posting},
             author_index={"A": posting},
             _require_init=lambda: None,
         )
-        for line in ("LOG", "SEARCH x", "SEARCH --author=A"):
+        log = execute_command(repo, parse_command("LOG"))
+        self.assertEqual(ids(log.commits), ("three", "two", "one"))
+        for line in ("SEARCH x", "SEARCH --author=A"):
             self.assertEqual(
-                ids(execute_command(fake, parse_command(line)).commits), expected
+                ids(execute_command(repo, parse_command(line)).commits),
+                ("one", "two", "three"),
             )
 
     def test_unicode_lower_is_not_casefold_or_normalization(self):
