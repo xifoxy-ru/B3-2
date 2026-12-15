@@ -496,7 +496,7 @@ try:
     from mini_git import repository
     model = repository.Repository
     assert not any(isinstance(value, model) for value in vars(repository).values())
-    repository.Repository = unexpected
+    model.__init__ = unexpected
     import main
 finally:
     sys.stdin, sys.stdout, sys.stderr = old
