@@ -21,6 +21,8 @@ from .cli_protocol import (
     InitResult,
     PathResult,
     Result,
+    display_commit_id,
+    expand_commit_id,
     format_result,
     parse_command,
 )
@@ -72,9 +74,10 @@ def execute_command(repo: Repository, command: Command) -> Result:
     if verb in ("LOG", "SEARCH", "ANCESTORS", "PATH"):
         repo._require_init()
     if verb == "DIFF":
-        old = read_text_lines(args[0])
-        new = read_text_lines(args[1])
-        return DiffResult(line_diff(old, new))
+        old_path, new_path = args[-2:]
+        old = read_text_lines(old_path)
+        new = read_text_lines(new_path)
+        return DiffResult(line_diff(old, new), full=len(args) == 3)
     if verb == "LOG":
         if args:
             if args[0] == "--sort-by=date":
@@ -92,10 +95,16 @@ def execute_command(repo: Repository, command: Command) -> Result:
         else:
             rows = search_keywords(repo.commits, repo.keyword_index, query)
         return CommitListResult(verb, rows)
-    if verb == "ANCESTORS":
-        return CommitListResult(verb, ancestors(repo.commits, args[0]))
-    if verb == "PATH":
-        return PathResult(shortest_path(repo.commits, *args))
+    if verb in ("ANCESTORS", "PATH"):
+        ids = []
+        for value in args:
+            node = value if value in repo.commits else expand_commit_id(value)
+            if node not in repo.commits:
+                raise ModelError("Unknown commit: " + quote(display_commit_id(value)))
+            ids.append(node)
+        if verb == "ANCESTORS":
+            return CommitListResult(verb, ancestors(repo.commits, ids[0]))
+        return PathResult(shortest_path(repo.commits, *ids))
     if verb == "INIT":
         repo.init(args[0])
         return InitResult(args[0])
@@ -121,20 +130,41 @@ def run_repl(
     Before-publication faults preserve state; output faults do not roll back
     an already published successful model transition.
     """
+    interactive = (
+        stdin is None
+        and stdout is None
+        and sys.stdin is sys.__stdin__
+        and sys.stdout is sys.__stdout__
+        and sys.stdin.isatty()
+        and sys.stdout.isatty()
+    )
+    if interactive:
+        try:
+            import readline  # noqa: F401
+        except ImportError:
+            pass
+
     stdin = sys.stdin if stdin is None else stdin
     stdout = sys.stdout if stdout is None else stdout
     stderr = sys.stderr if stderr is None else stderr
     repo = Repository() if repository is None else repository
+    prompt = "mini-git> "
     while True:
-        stdout.write("mini-git> ")
-        stdout.flush()
-        line = stdin.readline()
-        if line == "":
-            break
-        if line.endswith("\n"):
-            line = line[:-1]
-            if line.endswith("\r"):
+        if interactive:
+            try:
+                line = input(prompt)
+            except EOFError:
+                break
+        else:
+            stdout.write(prompt)
+            stdout.flush()
+            line = stdin.readline()
+            if line == "":
+                break
+            if line.endswith("\n"):
                 line = line[:-1]
+                if line.endswith("\r"):
+                    line = line[:-1]
         try:
             command = parse_command(line)
             if command is None:

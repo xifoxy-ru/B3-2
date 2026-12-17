@@ -53,7 +53,7 @@ class Merge(unittest.TestCase):
         self.assertEqual(result.branch, "main")
         self.assertEqual(
             format_result(result),
-            f'Committed {node.hash} on "main": "Merge branch \\"feature\\" into \\"main\\""\n',
+            f'Committed {node.hash[-6:]} on "main": "Merge branch \\"feature\\" into \\"main\\""\n',
         )
         self.assertEqual(dict(r.branches), {"main": node.hash, "feature": f.hash})
         self.assertEqual(
@@ -212,7 +212,7 @@ class Merge(unittest.TestCase):
         )
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
         self.assertIn(
-            'Committed c0000000000000003 on "main": "Merge branch \\"f\\" into \\"main\\""\n',
+            'Committed 000003 on "main": "Merge branch \\"f\\" into \\"main\\""\n',
             proc.stdout,
         )
         self.assertIn("Already up to date\n", proc.stdout)
@@ -341,6 +341,50 @@ class Diff(unittest.TestCase):
             self.assertEqual(a.read_bytes(), b"a\nb")
             self.assertEqual(b.read_bytes(), b"\xff")
 
+    def test_cli_diff_context_full_unicode_and_identical(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            before, after = Path(tmp) / "old", Path(tmp) / "new"
+            lines = [f"공통 {n}" for n in range(20)]
+            old = '이전 "값" \\'
+            new = "수정\x1b\x85\u202e"
+            for dest, text in ((before, old), (after, new)):
+                dest.write_text(
+                    "\n".join(lines[:9] + [text] + lines[10:]) + "\n", encoding="utf-8"
+                )
+
+            paths = f'"{before}" "{after}"'
+            compact = format_result(
+                execute_command(Repository(), parse_command(f"DIFF {paths}"))
+            )
+            self.assertEqual(
+                compact.splitlines(),
+                [
+                    "... omitted common lines: 8 ...",
+                    '  "공통 8"',
+                    '- "이전 \\"값\\" \\\\"',
+                    '+ "수정\\u001b\\u0085\\u202e"',
+                    '  "공통 10"',
+                    "... omitted common lines: 9 ...",
+                ],
+            )
+            full_result = format_result(
+                execute_command(Repository(), parse_command(f"DIFF --full {paths}"))
+            )
+            self.assertEqual(len(full_result.splitlines()), 21)
+            self.assertIn('  "공통 0"\n', full_result)
+            self.assertIn('  "공통 19"\n', full_result)
+            same = format_result(
+                execute_command(
+                    Repository(), parse_command(f'DIFF "{before}" "{before}"')
+                )
+            )
+            self.assertEqual(same, "No differences\n")
+            self.assertEqual(
+                parse_command("DIFF --full file").arguments, ("--full", "file")
+            )
+            with self.assertRaises(ModelError):
+                parse_command("DIFF --unknown old new")
+
     def test_relative_cwd_diff_without_init_and_detached_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             a = Path(tmp) / "old file"
@@ -361,7 +405,11 @@ class Diff(unittest.TestCase):
             )
             self.assertEqual(
                 (proc.returncode, proc.stderr, proc.stdout),
-                (0, "", 'mini-git>   "a"\n+ "x"\n  "b"\n  "c"\nmini-git> '),
+                (
+                    0,
+                    "",
+                    'mini-git>   "a"\n+ "x"\n  "b"\n... omitted common lines: 1 ...\nmini-git> ',
+                ),
             )
         rows = [["+ ", "\n\u2028\ufeff"]]
         result = DiffResult(rows)

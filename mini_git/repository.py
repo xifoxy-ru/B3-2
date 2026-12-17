@@ -43,6 +43,7 @@ class Commit:
     timestamp: str
     parents: tuple[str, ...]
     sequence: int
+    branch: str | None = None
 
     def __post_init__(self) -> None:
         for value in (self.hash, self.message, self.author, self.timestamp):
@@ -56,6 +57,8 @@ class Commit:
             raise ModelError("Invalid args")
         if type(self.sequence) is not int or self.sequence < 1:
             raise ModelError("Invalid args")
+        if self.branch is not None:
+            validate_text(self.branch)
         object.__setattr__(self, "parents", parents)
 
 
@@ -180,6 +183,7 @@ class Repository:
             _timestamp(self._clock()),
             parents,
             sequence,
+            branch=self.head,
         )
         tokens = message_tokens(message)
         self.commits[node.hash] = node

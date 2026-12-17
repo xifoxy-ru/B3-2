@@ -18,7 +18,7 @@ from mini_git.cli_protocol import (
     format_result,
     parse_command,
 )
-from mini_git.repository import ModelError, Repository
+from mini_git.repository import MAX_SEQUENCE, Commit, ModelError, Repository
 
 H1, H2, H3 = ("c0000000000000001", "c0000000000000002", "c0000000000000003")
 T = datetime(2026, 10, 6, tzinfo=timezone.utc)
@@ -60,17 +60,17 @@ class CLI(unittest.TestCase):
             P + 'Initialized repository.\nCurrent branch: "main"\n'
             'Current user: "Alice"\n'
             + P
-            + f'Committed {H1} on "main": "First Hello"\n'
+            + f'Committed {H1[-6:]} on "main": "First Hello"\n'
             + P
             + 'Created branch: "dev"\n'
             + P
             + 'Switched to branch: "dev"\n'
             + P
-            + f'Committed {H2} on "dev": "Second hello"\n'
+            + f'Committed {H2[-6:]} on "dev": "Second hello"\n'
             + P
             + 'Switched to branch: "main"\n'
             + P
-            + f'Committed {H3} on "main": "Third"\n'
+            + f'Committed {H3[-6:]} on "main": "Third"\n'
             + P
         )
         self.assertEqual((code, out.getvalue(), err), (None, expected, ""))
@@ -126,7 +126,7 @@ class CLI(unittest.TestCase):
             (None, "", " 한글 ", " # $X `x` "),
         )
         self.assertIn('Current user: " \\ud55c\\uae00 "\n', out.getvalue())
-        self.assertIn(f'Committed {H1} on "main": " # $X `x` "\n', out.getvalue())
+        self.assertIn(f'Committed {H1[-6:]} on "main": " # $X `x` "\n', out.getvalue())
 
     def test_blank_empty_unknown_and_raw_api_types(self):
         for line in ("", " \t\r\n "):
@@ -287,13 +287,12 @@ class CLI(unittest.TestCase):
         r.commit("root")
         before = full(r)
         for line, output in [
-            ("PATH " + H1 + " " + H1, "Path: " + H1 + "\n"),
+            ("PATH " + H1 + " " + H1, "Path: 000001\n"),
             ("ANCESTORS " + H1, "No ancestors\n"),
             (
                 "LOG",
-                "commit "
-                + H1
-                + ' author="A" timestamp=2026-10-06T00:00:00.000000Z message="root"\n',
+                'commit 000001 author="A" branch="main" '
+                + 'timestamp=2026-10-06T00:00:00.000000Z message="root"\n',
             ),
         ]:
             self.assertEqual(
@@ -304,6 +303,29 @@ class CLI(unittest.TestCase):
             execute_command(r, parse_command("PATH c000 " + H1))
         self.assertEqual(full(r), before)
         self.assertEqual(r.commit("next").hash, H2)
+
+    def test_compact_commit_id_boundaries_and_legacy_inputs(self):
+        for sequence, compact in (
+            (1, "000001"),
+            (0xFFFFFF, "ffffff"),
+            (0x1000000, "1000000"),
+            (MAX_SEQUENCE, "ffffffffffffffff"),
+        ):
+            with self.subTest(sequence=sequence):
+                repo = Repository(allocator_start=sequence, clock=lambda: T)
+                repo.init("A")
+                result = execute_command(repo, parse_command("COMMIT seed"))
+                full_id = f"c{sequence:016x}"
+                self.assertEqual(result.commit.hash, full_id)
+                self.assertEqual(
+                    format_result(result), f'Committed {compact} on "main": "seed"\n'
+                )
+                path = execute_command(repo, parse_command(f"PATH {full_id} {compact}"))
+                self.assertEqual(format_result(path), f"Path: {compact}\n")
+                ancestors = execute_command(repo, parse_command(f"ANCESTORS {compact}"))
+                self.assertEqual(format_result(ancestors), "No ancestors\n")
+        legacy = Commit("synthetic", "seed", "A", T.isoformat(), (), 1)
+        self.assertIsNone(legacy.branch)
 
     def test_case_sensitive_and_option_shaped_branch_names(self):
         r = Repository(clock=lambda: T)
@@ -319,7 +341,7 @@ class CLI(unittest.TestCase):
         )
         self.assertEqual(r.head, "--author=x")
         self.assertEqual(r.commits[H2].message, "--fix")
-        self.assertIn(f'Committed {H2} on "--author=x": "--fix"\n', out.getvalue())
+        self.assertIn(f'Committed {H2[-6:]} on "--author=x": "--fix"\n', out.getvalue())
 
     def test_capacity_errors_and_invalid_values_preserve_state(self):
         r = Repository(clock=lambda: T, allocator_start=(1 << 64) - 1)

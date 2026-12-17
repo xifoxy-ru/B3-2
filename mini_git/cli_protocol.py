@@ -1,5 +1,7 @@
 """Pure command grammar, immutable success data and exact text formatting."""
 
+import json
+import re
 import shlex
 from dataclasses import dataclass, field
 from typing import Literal, TypeAlias
@@ -9,12 +11,13 @@ from .repository import Commit, ModelError, quote, validate_text
 
 @dataclass(frozen=True, slots=True)
 class DiffResult:
-    """Detached logical-line edit rows, safe for ASCII JSON rendering."""
+    """Detached edit rows with a choice of full or contextual rendering."""
 
     rows: tuple[tuple[str, str], ...] = ()
+    full: bool = True
 
     def __post_init__(self) -> None:
-        if not isinstance(self.rows, (tuple, list)):
+        if not isinstance(self.rows, (tuple, list)) or type(self.full) is not bool:
             raise ModelError("Invalid args")
         rows = []
         for row in self.rows:
@@ -45,7 +48,7 @@ _COMMAND_RULES = {
     "ANCESTORS": _CommandRule((1,)),
     "SEARCH": _CommandRule((1, 2)),
     "MERGE": _CommandRule((1,)),
-    "DIFF": _CommandRule((2,)),
+    "DIFF": _CommandRule((2, 3)),
     "EXIT": _CommandRule((0,)),
     "QUIT": _CommandRule((0,)),
 }
@@ -95,6 +98,8 @@ class Command:
         if len(args) not in rule.argument_counts:
             raise ModelError("Invalid args")
         if rule.options and args and args[0] not in rule.options:
+            raise ModelError("Invalid args")
+        if self.verb == "DIFF" and len(args) == 3 and args[0] != "--full":
             raise ModelError("Invalid args")
         if self.verb == "SEARCH":
             object.__setattr__(self, "search_query", _search_query(args))
@@ -208,16 +213,74 @@ Result: TypeAlias = (
 )
 
 
+_FULL_ID = re.compile(r"c[0-9a-f]{16}")
+_SHORT_ID = re.compile(r"(?:[0-9a-f]{6}|[1-9a-f][0-9a-f]{6,15})")
+
+
+def display_commit_id(value: str) -> str:
+    if _FULL_ID.fullmatch(value):
+        return value[1:].lstrip("0").zfill(6)
+    return value
+
+
+def expand_commit_id(value: str) -> str:
+    if _SHORT_ID.fullmatch(value):
+        return "c" + value.zfill(16)
+    return value
+
+
+def _quote_diff_line(line: str) -> str:
+    # JSON handles quotes, backslashes and C0 controls. Escape other
+    # nonprinting characters as well, including C1 and direction controls.
+    return "".join(
+        char if char.isprintable() else json.dumps(char)[1:-1]
+        for char in json.dumps(line, ensure_ascii=False)
+    )
+
+
+def _format_diff(result: DiffResult) -> str:
+    rows = result.rows
+    if not rows or (not result.full and all(prefix == "  " for prefix, _ in rows)):
+        return "No differences\n"
+
+    rendered = []
+    omitted = 0
+    for index, (prefix, line) in enumerate(rows):
+        if (
+            not result.full
+            and prefix == "  "
+            and (index == 0 or rows[index - 1][0] == "  ")
+            and (index + 1 == len(rows) or rows[index + 1][0] == "  ")
+        ):
+            omitted += 1
+            continue
+        if omitted:
+            rendered.append(f"... omitted common lines: {omitted} ...\n")
+            omitted = 0
+        rendered.append(prefix + _quote_diff_line(line) + "\n")
+    if omitted:
+        rendered.append(f"... omitted common lines: {omitted} ...\n")
+    return "".join(rendered)
+
+
+def _format_commit_row(verb: str, node: Commit) -> str:
+    branch = ""
+    if verb == "LOG" and node.branch is not None:
+        branch = f" branch={quote(node.branch)}"
+    return (
+        f"commit {display_commit_id(node.hash)} author={quote(node.author)}{branch} "
+        f"timestamp={node.timestamp} message={quote(node.message)}\n"
+    )
+
+
 def format_result(result: Result) -> str:
-    """Render success data with exact ASCII JSON quoting and final LF per line."""
+    """Render success data in the CLI format, with a final LF per line."""
     if isinstance(result, DiffResult):
-        if not result.rows:
-            return "No differences\n"
-        return "".join(prefix + quote(line) + "\n" for prefix, line in result.rows)
+        return _format_diff(result)
     if isinstance(result, PathResult):
-        return (
-            "No path" if result.path is None else "Path: " + "->".join(result.path)
-        ) + "\n"
+        if result.path is None:
+            return "No path\n"
+        return "Path: " + "->".join(map(display_commit_id, result.path)) + "\n"
     if isinstance(result, CommitListResult):
         if not result.commits:
             return {
@@ -225,11 +288,7 @@ def format_result(result: Result) -> str:
                 "ANCESTORS": "No ancestors",
                 "SEARCH": "No matches",
             }[result.verb] + "\n"
-        return "".join(
-            f"commit {node.hash} author={quote(node.author)} "
-            f"timestamp={node.timestamp} message={quote(node.message)}\n"
-            for node in result.commits
-        )
+        return "".join(_format_commit_row(result.verb, node) for node in result.commits)
     if isinstance(result, InitResult):
         return (
             'Initialized repository.\nCurrent branch: "main"\n'
@@ -244,5 +303,8 @@ def format_result(result: Result) -> str:
         commit = result.commit
         if commit is None:
             return "Already up to date\n"
-        return f"Committed {commit.hash} on {quote(result.branch)}: {quote(commit.message)}\n"
+        return (
+            f"Committed {display_commit_id(commit.hash)} on {quote(result.branch)}: "
+            f"{quote(commit.message)}\n"
+        )
     return ""

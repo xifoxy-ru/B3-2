@@ -337,15 +337,15 @@ class Graph(unittest.TestCase):
             + p
             + "No commits\n"
             + p * 2
-            + f'Committed {h} on "main": "seed"\n'
+            + f'Committed {h[-6:]} on "main": "seed"\n'
             + p
             + "No ancestors\n"
             + p
-            + f"Path: {h}\n"
+            + f"Path: {h[-6:]}\n"
             + p
-            + f'commit {h} author="A" timestamp={T} message="seed"\n'
+            + f'commit {h[-6:]} author="A" branch="main" timestamp={T} message="seed"\n'
             + p * 4
-            + f'commit {h} author="A" timestamp={T} message="seed"\n'
+            + f'commit {h[-6:]} author="A" branch="main" timestamp={T} message="seed"\n'
             + p
         )
         self.assertEqual(

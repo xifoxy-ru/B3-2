@@ -26,8 +26,9 @@ def quoted(value):
     return json.dumps(value, ensure_ascii=True)
 
 
-def commit_row(identifier, timestamp, message):
-    return f"commit {identifier} author={quoted(AUTHOR)} timestamp={timestamp} message={quoted(message)}\n"
+def commit_row(identifier, timestamp, message, branch=None):
+    branch_field = f" branch={quoted(branch)}" if branch is not None else ""
+    return f"commit {identifier[-6:]} author={quoted(AUTHOR)}{branch_field} timestamp={timestamp} message={quoted(message)}\n"
 
 
 class IntegratedWorkflows(unittest.TestCase):
@@ -48,6 +49,12 @@ class IntegratedWorkflows(unittest.TestCase):
             "after error",
         )
         rows = tuple(commit_row(h, t, m) for h, t, m in zip(IDS, times, messages))
+        log_rows = tuple(
+            commit_row(h, t, m, branch)
+            for h, t, m, branch in zip(
+                IDS, times, messages, ("main", "main", "feature", "main", "main")
+            )
+        )
         with tempfile.TemporaryDirectory() as directory:
             old, new = Path(directory) / "old file", Path(directory) / "new file"
             old.write_bytes(b"a\r\nb\n")
@@ -79,25 +86,25 @@ class IntegratedWorkflows(unittest.TestCase):
                 'Initialized repository.\nCurrent branch: "main"\nCurrent user: '
                 + quoted(AUTHOR)
                 + "\n",
-                f'Committed {h1} on "main": ' + quoted(messages[0]) + "\n",
+                f'Committed {h1[-6:]} on "main": ' + quoted(messages[0]) + "\n",
                 'Created branch: "feature"\n',
-                f'Committed {h2} on "main": ' + quoted(messages[1]) + "\n",
+                f'Committed {h2[-6:]} on "main": ' + quoted(messages[1]) + "\n",
                 'Switched to branch: "feature"\n',
-                f'Committed {h3} on "feature": ' + quoted(messages[2]) + "\n",
+                f'Committed {h3[-6:]} on "feature": ' + quoted(messages[2]) + "\n",
                 'Switched to branch: "main"\n',
-                f'Committed {h4} on "main": ' + quoted(messages[3]) + "\n",
-                "".join(rows[:4]),
-                f"Path: {h2}->{h1}->{h3}\n",
+                f'Committed {h4[-6:]} on "main": ' + quoted(messages[3]) + "\n",
+                "".join(log_rows[:4]),
+                f"Path: {h2[-6:]}->{h1[-6:]}->{h3[-6:]}\n",
                 "".join(rows[:3]),
                 "".join(rows[:3]),
                 "".join(rows[:4]),
-                rows[0] + rows[2] + rows[1] + rows[3],
-                "".join(rows[:4]),
+                log_rows[0] + log_rows[2] + log_rows[1] + log_rows[3],
+                "".join(log_rows[:4]),
                 '  "a"\n+ "x"\n  "b"\n',
                 "",
                 "",
                 "Already up to date\n",
-                f'Committed {h5} on "main": ' + quoted(messages[4]) + "\n",
+                f'Committed {h5[-6:]} on "main": ' + quoted(messages[4]) + "\n",
                 "",
             ]
             out, err = io.StringIO(), io.StringIO()
@@ -245,14 +252,15 @@ class IntegratedWorkflows(unittest.TestCase):
                 "",
                 init,
                 "",
-                f'Committed {h1} on "main": "login payment"\n',
+                f'Committed {h1[-6:]} on "main": "login payment"\n',
                 "",
                 '  "alpha"\n+ "added"\n  "beta"\n',
-                f'Committed {h2} on "main": "after error"\n',
+                f'Committed {h2[-6:]} on "main": "after error"\n',
                 row1 + row2,
                 row1,
                 "No matches\n",
-                row1 + row2,
+                commit_row(h1, "<UTC>", "login payment", "main")
+                + commit_row(h2, "<UTC>", "after error", "main"),
             ]
             expected = "".join(PROMPT + r for r in results) + PROMPT
             for ending in ("QUIT\n", ""):
@@ -313,7 +321,7 @@ class SearchLiteralRepl(unittest.TestCase):
         )
         node = next(iter(repo.commits.values()))
         row = (
-            f'commit {node.hash} author="Alice" timestamp={node.timestamp} '
+            f'commit {node.hash[-6:]} author="Alice" timestamp={node.timestamp} '
             'message="--fix --author=Bob --"\n'
         )
         self.assertEqual(output.getvalue().count(row), 3)

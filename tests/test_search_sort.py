@@ -403,19 +403,19 @@ class IntegratedP4(unittest.TestCase):
         h = "c0000000000000001"
         p = "mini-git> "
         source = 'SEARCH --Author=A\nINIT "한 글"\nSEARCH x\nCOMMIT "Login login, 한"\nSEARCH LOGIN\nSEARCH "LOGIN 한 LOGIN"\nSEARCH --author="한 글"\nSEARCH --author=" 한 글 "\nLOG --sort-by=date\nEXIT\n'
-        row = f'commit {h} author="\\ud55c \\uae00" timestamp={T} message="Login login, \\ud55c"\n'
+        row = f'commit {h[-6:]} author="\\ud55c \\uae00" timestamp={T} message="Login login, \\ud55c"\n'
         expected = (
             p * 2
             + 'Initialized repository.\nCurrent branch: "main"\nCurrent user: "\\ud55c \\uae00"\n'
             + p
             + "No matches\n"
             + p
-            + f'Committed {h} on "main": "Login login, \\ud55c"\n'
+            + f'Committed {h[-6:]} on "main": "Login login, \\ud55c"\n'
             + (p + row) * 3
             + p
             + "No matches\n"
             + p
-            + row
+            + row.replace(" timestamp=", ' branch="main" timestamp=')
             + p
         )
         self.assertEqual(
