@@ -26,9 +26,10 @@ def quoted(value):
     return json.dumps(value, ensure_ascii=True)
 
 
-def commit_row(identifier, timestamp, message, branch=None):
-    branch_field = f" branch={quoted(branch)}" if branch is not None else ""
-    return f"commit {identifier[-6:]} author={quoted(AUTHOR)}{branch_field} timestamp={timestamp} message={quoted(message)}\n"
+def commit_row(identifier, timestamp, message, branch="main"):
+    return (
+        f"commit {identifier[-6:]} [{branch}] {AUTHOR} ({timestamp})\n    {message}\n"
+    )
 
 
 class IntegratedWorkflows(unittest.TestCase):
@@ -48,8 +49,7 @@ class IntegratedWorkflows(unittest.TestCase):
             'Merge branch "feature" into "main"',
             "after error",
         )
-        rows = tuple(commit_row(h, t, m) for h, t, m in zip(IDS, times, messages))
-        log_rows = tuple(
+        rows = tuple(
             commit_row(h, t, m, branch)
             for h, t, m, branch in zip(
                 IDS, times, messages, ("main", "main", "feature", "main", "main")
@@ -86,25 +86,25 @@ class IntegratedWorkflows(unittest.TestCase):
                 'Initialized repository.\nCurrent branch: "main"\nCurrent user: '
                 + quoted(AUTHOR)
                 + "\n",
-                f'Committed {h1[-6:]} on "main": ' + quoted(messages[0]) + "\n",
+                rows[0],
                 'Created branch: "feature"\n',
-                f'Committed {h2[-6:]} on "main": ' + quoted(messages[1]) + "\n",
+                rows[1],
                 'Switched to branch: "feature"\n',
-                f'Committed {h3[-6:]} on "feature": ' + quoted(messages[2]) + "\n",
+                rows[2],
                 'Switched to branch: "main"\n',
-                f'Committed {h4[-6:]} on "main": ' + quoted(messages[3]) + "\n",
-                "".join(log_rows[:4]),
-                f"Path: {h2[-6:]}->{h1[-6:]}->{h3[-6:]}\n",
-                "".join(rows[:3]),
-                "".join(rows[:3]),
-                "".join(rows[:4]),
-                log_rows[0] + log_rows[2] + log_rows[1] + log_rows[3],
-                "".join(log_rows[:4]),
+                rows[3],
+                "\n".join(rows[:4]),
+                f"Path: {h2[-6:]}[main] -> {h1[-6:]}[main] -> {h3[-6:]}[feature]\n",
+                "\n".join(rows[:3]),
+                "\n".join(rows[:3]),
+                "\n".join(rows[:4]),
+                "\n".join((rows[0], rows[2], rows[1], rows[3])),
+                "\n".join(rows[:4]),
                 '  "a"\n+ "x"\n  "b"\n',
                 "",
                 "",
                 "Already up to date\n",
-                f'Committed {h5[-6:]} on "main": ' + quoted(messages[4]) + "\n",
+                rows[4],
                 "",
             ]
             out, err = io.StringIO(), io.StringIO()
@@ -252,15 +252,14 @@ class IntegratedWorkflows(unittest.TestCase):
                 "",
                 init,
                 "",
-                f'Committed {h1[-6:]} on "main": "login payment"\n',
+                row1,
                 "",
                 '  "alpha"\n+ "added"\n  "beta"\n',
-                f'Committed {h2[-6:]} on "main": "after error"\n',
-                row1 + row2,
+                row2,
+                row1 + "\n" + row2,
                 row1,
                 "No matches\n",
-                commit_row(h1, "<UTC>", "login payment", "main")
-                + commit_row(h2, "<UTC>", "after error", "main"),
+                row1 + "\n" + row2,
             ]
             expected = "".join(PROMPT + r for r in results) + PROMPT
             for ending in ("QUIT\n", ""):
@@ -272,15 +271,15 @@ class IntegratedWorkflows(unittest.TestCase):
                         capture_output=True,
                     )
                     timestamps = re.findall(
-                        r"timestamp=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)",
+                        r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z)",
                         proc.stdout,
                     )
-                    self.assertEqual(len(timestamps), 5)
+                    self.assertEqual(len(timestamps), 7)
                     for value in timestamps:
                         datetime.strptime(value, "%Y-%m-%dT%H:%M:%S.%fZ")
                     normalized = re.sub(
-                        r"timestamp=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z",
-                        "timestamp=<UTC>",
+                        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z",
+                        "<UTC>",
                         proc.stdout,
                     )
                     self.assertEqual(
@@ -320,11 +319,8 @@ class SearchLiteralRepl(unittest.TestCase):
             errors.getvalue(), "Invalid args\n" * 4 + "Repository not initialized\n"
         )
         node = next(iter(repo.commits.values()))
-        row = (
-            f'commit {node.hash[-6:]} author="Alice" timestamp={node.timestamp} '
-            'message="--fix --author=Bob --"\n'
-        )
-        self.assertEqual(output.getvalue().count(row), 3)
+        row = f"commit {node.hash[-6:]} [main] Alice ({node.timestamp})\n    --fix --author=Bob --\n"
+        self.assertEqual(output.getvalue().count(row), 4)
         self.assertEqual(output.getvalue().count("No matches\n"), 2)
 
 

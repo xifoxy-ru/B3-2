@@ -292,6 +292,7 @@ class Graph(unittest.TestCase):
         query = PathResult(path)
         path.append("other")
         self.assertEqual(query.path, ("root",))
+        self.assertEqual(format_result(query), "Path: root\n")
         with self.assertRaises(FrozenInstanceError):
             result.verb = "PATH"
         with self.assertRaises(TypeError):
@@ -300,9 +301,7 @@ class Graph(unittest.TestCase):
             g["root"].author = "other"
         self.assertEqual(
             format_result(result),
-            'commit root author="\\ud55c \\uae00" timestamp='
-            + T
-            + ' message="msg root"\n',
+            f"commit root 한 글 ({T})\n    msg root\n",
         )
         for f in (
             lambda: CommitListResult("MERGE"),
@@ -337,15 +336,15 @@ class Graph(unittest.TestCase):
             + p
             + "No commits\n"
             + p * 2
-            + f'Committed {h[-6:]} on "main": "seed"\n'
+            + f"commit {h[-6:]} [main] A ({T})\n    seed\n"
             + p
             + "No ancestors\n"
             + p
-            + f"Path: {h[-6:]}\n"
+            + f"Path: {h[-6:]}[main]\n"
             + p
-            + f'commit {h[-6:]} author="A" branch="main" timestamp={T} message="seed"\n'
+            + f"commit {h[-6:]} [main] A ({T})\n    seed\n"
             + p * 4
-            + f'commit {h[-6:]} author="A" branch="main" timestamp={T} message="seed"\n'
+            + f"commit {h[-6:]} [main] A ({T})\n    seed\n"
             + p
         )
         self.assertEqual(

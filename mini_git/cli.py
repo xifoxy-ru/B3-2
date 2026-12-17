@@ -104,7 +104,9 @@ def execute_command(repo: Repository, command: Command) -> Result:
             ids.append(node)
         if verb == "ANCESTORS":
             return CommitListResult(verb, ancestors(repo.commits, ids[0]))
-        return PathResult(shortest_path(repo.commits, *ids))
+        path = shortest_path(repo.commits, *ids)
+        branches = tuple(repo.commits[node].branch for node in path) if path else None
+        return PathResult(path, branches)
     if verb == "INIT":
         repo.init(args[0])
         return InitResult(args[0])

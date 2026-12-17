@@ -166,12 +166,15 @@ class CommitListResult:
 
 @dataclass(frozen=True, slots=True)
 class PathResult:
-    """A detached nonempty path, or None when no path exists."""
+    """A detached path with optional creation branches in path order."""
 
     path: tuple[str, ...] | None
+    branches: tuple[str | None, ...] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.path is None:
+            if self.branches is not None:
+                raise ModelError("Invalid args")
             return
         if not isinstance(self.path, (tuple, list)) or not self.path:
             raise ModelError("Invalid args")
@@ -179,6 +182,16 @@ class PathResult:
         for node in path:
             validate_text(node)
         object.__setattr__(self, "path", path)
+        if self.branches is not None:
+            if not isinstance(self.branches, (tuple, list)) or len(
+                self.branches
+            ) != len(path):
+                raise ModelError("Invalid args")
+            branches = tuple(self.branches)
+            for branch in branches:
+                if branch is not None:
+                    validate_text(branch)
+            object.__setattr__(self, "branches", branches)
 
 
 def parse_command(line: str) -> Command | None:
@@ -229,13 +242,14 @@ def expand_commit_id(value: str) -> str:
     return value
 
 
-def _quote_diff_line(line: str) -> str:
-    # JSON handles quotes, backslashes and C0 controls. Escape other
-    # nonprinting characters as well, including C1 and direction controls.
+def _escape_unprintable(value: str) -> str:
     return "".join(
-        char if char.isprintable() else json.dumps(char)[1:-1]
-        for char in json.dumps(line, ensure_ascii=False)
+        char if char.isprintable() else json.dumps(char)[1:-1] for char in value
     )
+
+
+def _quote_diff_line(line: str) -> str:
+    return _escape_unprintable(json.dumps(line, ensure_ascii=False))
 
 
 def _format_diff(result: DiffResult) -> str:
@@ -263,14 +277,19 @@ def _format_diff(result: DiffResult) -> str:
     return "".join(rendered)
 
 
-def _format_commit_row(verb: str, node: Commit) -> str:
-    branch = ""
-    if verb == "LOG" and node.branch is not None:
-        branch = f" branch={quote(node.branch)}"
-    return (
-        f"commit {display_commit_id(node.hash)} author={quote(node.author)}{branch} "
-        f"timestamp={node.timestamp} message={quote(node.message)}\n"
-    )
+def _commit_label(identifier: str, branch: str | None, *, separator: str) -> str:
+    label = _escape_unprintable(display_commit_id(identifier))
+    if branch is None:
+        return label
+    escaped = branch.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+    return f"{label}{separator}[{_escape_unprintable(escaped)}]"
+
+
+def _format_commit_row(node: Commit) -> str:
+    label = _commit_label(node.hash, node.branch, separator=" ")
+    author = _escape_unprintable(node.author)
+    timestamp = _escape_unprintable(node.timestamp)
+    return f"commit {label} {author} ({timestamp})\n    {_escape_unprintable(node.message)}\n"
 
 
 def format_result(result: Result) -> str:
@@ -280,7 +299,12 @@ def format_result(result: Result) -> str:
     if isinstance(result, PathResult):
         if result.path is None:
             return "No path\n"
-        return "Path: " + "->".join(map(display_commit_id, result.path)) + "\n"
+        branches = result.branches or (None,) * len(result.path)
+        nodes = (
+            _commit_label(node, branch, separator="")
+            for node, branch in zip(result.path, branches)
+        )
+        return "Path: " + " -> ".join(nodes) + "\n"
     if isinstance(result, CommitListResult):
         if not result.commits:
             return {
@@ -288,7 +312,7 @@ def format_result(result: Result) -> str:
                 "ANCESTORS": "No ancestors",
                 "SEARCH": "No matches",
             }[result.verb] + "\n"
-        return "".join(_format_commit_row(result.verb, node) for node in result.commits)
+        return "\n".join(map(_format_commit_row, result.commits))
     if isinstance(result, InitResult):
         return (
             'Initialized repository.\nCurrent branch: "main"\n'
@@ -303,8 +327,5 @@ def format_result(result: Result) -> str:
         commit = result.commit
         if commit is None:
             return "Already up to date\n"
-        return (
-            f"Committed {display_commit_id(commit.hash)} on {quote(result.branch)}: "
-            f"{quote(commit.message)}\n"
-        )
+        return _format_commit_row(commit)
     return ""

@@ -53,7 +53,8 @@ class Merge(unittest.TestCase):
         self.assertEqual(result.branch, "main")
         self.assertEqual(
             format_result(result),
-            f'Committed {node.hash[-6:]} on "main": "Merge branch \\"feature\\" into \\"main\\""\n',
+            "commit 000004 [main] Alice (2026-10-06T00:00:00.000000Z)\n"
+            '    Merge branch "feature" into "main"\n',
         )
         self.assertEqual(dict(r.branches), {"main": node.hash, "feature": f.hash})
         self.assertEqual(
@@ -211,9 +212,9 @@ class Merge(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
-        self.assertIn(
-            'Committed 000003 on "main": "Merge branch \\"f\\" into \\"main\\""\n',
+        self.assertRegex(
             proc.stdout,
+            r'commit 000003 \[main\] A \([^\n]+\)\n    Merge branch "f" into "main"\n',
         )
         self.assertIn("Already up to date\n", proc.stdout)
 
